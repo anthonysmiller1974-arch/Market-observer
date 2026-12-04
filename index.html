@@ -5,21 +5,114 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Market Observer</title>
 <style>
-:root{color-scheme:dark;font-family:Arial,sans-serif;background:#10151d;color:#edf2f7}*{box-sizing:border-box}body{margin:0;padding:20px;max-width:1100px;margin-inline:auto}.panel{background:#1b2532;border:1px solid #344255;border-radius:12px;padding:16px;margin:12px 0}.muted{color:#aab7c7}.prices{display:grid;grid-template-columns:1fr 1fr;gap:12px}.price{font-size:clamp(1.8rem,5vw,3rem);font-weight:700}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.value{font-size:1.4rem;font-weight:700}.placeholder{min-height:100px;display:grid;place-items:center;border:1px dashed #53657b;border-radius:8px;color:#aab7c7;text-align:center;padding:12px}@media(max-width:600px){.prices{grid-template-columns:1fr}.stats{grid-template-columns:1fr}}
+:root{color-scheme:dark;font-family:Arial,sans-serif;background:#10151d;color:#edf2f7}
+*{box-sizing:border-box}body{margin:0;padding:16px;max-width:1100px;margin-inline:auto}
+.panel{background:#1b2532;border:1px solid #344255;border-radius:12px;padding:16px;margin:12px 0}
+.muted{color:#aab7c7}.prices{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.price{font-size:clamp(1.8rem,5vw,3rem);font-weight:700}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.value{font-size:1.25rem;font-weight:700;overflow-wrap:anywhere}
+.placeholder{min-height:70px;display:grid;place-items:center;border:1px dashed #53657b;border-radius:8px;color:#aab7c7;text-align:center;padding:12px}
+button{background:#78a9ff;color:#10151d;border:0;border-radius:8px;padding:12px 18px;font-weight:700;font-size:1rem}
+table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right;padding:7px;border-bottom:1px solid #344255}th:first-child,td:first-child{text-align:left}
+.table-wrap{overflow-x:auto}.columns{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:600px){.prices,.stats,.columns{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
 <header><h1>Market Observer</h1><p class="muted">Bitcoin and Kalshi market behavior research</p></header>
-<section class="panel"><h2>Contract time remaining</h2><div class="value" id="remaining">Waiting for live market connection</div></section>
-<section class="prices">
-<div class="panel"><h2>External BTC reference</h2><div class="price" id="external-price">—</div><p class="muted">Independent reference feed; not used as Kalshi market data.</p></div>
-<div class="panel"><h2>Kalshi displayed BTC price</h2><div class="price" id="kalshi-price">—</div><p class="muted">Source for observing the Kalshi market.</p></div>
+
+<section class="panel">
+  <h2>Kalshi data connection</h2>
+  <p class="muted">This first test uses Kalshi's public REST market-data endpoints. No API key is stored in this page.</p>
+  <button id="load-kalshi" type="button">Load current Kalshi BTC 15-minute market</button>
+  <p id="connection-status" class="muted">Not connected yet. Tap the button to request the current market, order book, and recent trades.</p>
+  <div class="stats">
+    <div><div class="muted">Market ticker</div><div class="value" id="market-ticker">—</div></div>
+    <div><div class="muted">Time remaining</div><div class="value" id="remaining">—</div></div>
+    <div><div class="muted">BTC target / floor strike</div><div class="value" id="target">—</div></div>
+  </div>
 </section>
-<section class="panel"><h2>Target and distance to target</h2><div class="stats"><div><div class="muted">Contract target</div><div class="value" id="target">—</div></div><div><div class="muted">Current Kalshi price</div><div class="value" id="current">—</div></div><div><div class="muted">Distance to target</div><div class="value" id="distance">—</div></div></div></section>
-<section class="panel"><h2>BTC price graph</h2><div class="placeholder">Chart will appear when synchronized live data is connected.</div></section>
-<section class="panel"><h2>Kalshi contract bid / ask</h2><div class="stats"><div><div class="muted">YES bid / ask</div><div class="value">— / —</div></div><div><div class="muted">NO bid / ask</div><div class="value">— / —</div></div><div><div class="muted">Market status</div><div class="value">Not connected</div></div></div></section>
-<section class="panel"><h2>Kalshi full order book</h2><div class="placeholder">YES and NO price levels, quantities, and depth changes will appear here after the Kalshi order-book connection is implemented.</div></section>
-<section class="panel"><h2>Kalshi executed trades</h2><div class="placeholder">Timestamped executed trades will appear here after the public trade stream is connected.</div></section>
-<p class="muted">Research and market observation only. No trade execution or betting instructions. Live data connections are not configured in this initial layout.</p>
+
+<section class="prices">
+  <div class="panel"><h2>Kalshi BRTI reference price</h2><div class="price" id="kalshi-price">—</div><p class="muted">Kalshi's CF Benchmarks BTC reference index. Secure live-feed connection is a later step.</p></div>
+  <div class="panel"><h2>External BTC reference</h2><div class="price" id="external-price">—</div><p class="muted">Independent exchange reference feed; added after the Kalshi data phase.</p></div>
+</section>
+
+<section class="panel">
+  <h2>Kalshi contract bid / ask</h2>
+  <div class="stats">
+    <div><div class="muted">YES bid / ask</div><div class="value" id="yes-quote">— / —</div></div>
+    <div><div class="muted">NO bid / ask</div><div class="value" id="no-quote">— / —</div></div>
+    <div><div class="muted">Last market price</div><div class="value" id="last-price">—</div></div>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Full Kalshi order book</h2>
+  <div class="columns">
+    <div><h3>YES bids</h3><div class="table-wrap"><table><thead><tr><th>Price</th><th>Contracts</th></tr></thead><tbody id="yes-book"><tr><td colspan="2">Waiting for data</td></tr></tbody></table></div></div>
+    <div><h3>NO bids</h3><div class="table-wrap"><table><thead><tr><th>Price</th><th>Contracts</th></tr></thead><tbody id="no-book"><tr><td colspan="2">Waiting for data</td></tr></tbody></table></div></div>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Recent executed trades</h2>
+  <div class="table-wrap"><table><thead><tr><th>Time</th><th>Side</th><th>Price</th><th>Contracts</th><th>Block?</th></tr></thead><tbody id="trades"><tr><td colspan="5">Waiting for data</td></tr></tbody></table></div>
+</section>
+
+<section class="panel"><h2>BTC price graph</h2><div class="placeholder">Graph will be added after the reference-price feed is connected.</div></section>
+<p class="muted">Research and market observation only. No trade execution or betting instructions. This test loads snapshots on demand; continuous WebSocket capture is not connected yet.</p>
+
+<script type="module">
+import { loadCurrentBtc15mMarket, loadMarketOrderbook, loadMarketTrades, summarizeOrderbook } from "./kalshi-data.js";
+
+const $ = id => document.getElementById(id);
+const money = value => value == null || value === "" ? "—" : "$" + Number(value).toLocaleString("en-US", {minimumFractionDigits:2, maximumFractionDigits:2});
+const cents = value => value == null ? "—" : (Number(value) * 100).toFixed(1) + "¢";
+const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function renderBook(element, levels) {
+  const rows = [...levels].reverse();
+  element.innerHTML = rows.length
+    ? rows.map(level => "<tr><td>" + cents(level.price) + "</td><td>" + level.size.toLocaleString("en-US") + "</td></tr>").join("")
+    : "<tr><td colspan='2'>No resting bids</td></tr>";
+}
+
+$("load-kalshi").addEventListener("click", async () => {
+  const button = $("load-kalshi");
+  button.disabled = true;
+  $("connection-status").textContent = "Requesting current BTC 15-minute market from Kalshi…";
+  try {
+    const market = await loadCurrentBtc15mMarket();
+    const [bookResponse, tradeResponse] = await Promise.all([
+      loadMarketOrderbook(market.ticker),
+      loadMarketTrades(market.ticker, 50)
+    ]);
+    const book = summarizeOrderbook(bookResponse);
+    $("market-ticker").textContent = market.ticker;
+    $("target").textContent = market.floor_strike == null ? "Not supplied" : money(market.floor_strike);
+    const seconds = Math.max(0, Math.floor((Date.parse(market.close_time) - Date.now()) / 1000));
+    $("remaining").textContent = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+    $("yes-quote").textContent = cents(book.yesBid) + " / " + cents(book.yesAsk);
+    $("no-quote").textContent = cents(book.noBid) + " / " + cents(book.noAsk);
+    $("last-price").textContent = cents(market.last_price_dollars);
+    renderBook($("yes-book"), book.yes);
+    renderBook($("no-book"), book.no);
+    const trades = tradeResponse.trades || [];
+    $("trades").innerHTML = trades.length
+      ? trades.slice(0, 50).map(t => {
+          const time = t.created_time ? new Date(t.created_time).toLocaleTimeString() : "—";
+          return "<tr><td>" + esc(time) + "</td><td>" + esc(t.taker_outcome_side || t.taker_side || "—") + "</td><td>" + cents(t.yes_price_dollars) + "</td><td>" + esc(t.count_fp) + "</td><td>" + (t.is_block_trade ? "Yes" : "No") + "</td></tr>";
+        }).join("")
+      : "<tr><td colspan='5'>No recent trades returned</td></tr>";
+    $("connection-status").textContent = "Kalshi public REST request succeeded. Snapshot loaded at " + new Date().toLocaleTimeString() + ". This is a snapshot, not a continuous live stream.";
+  } catch (error) {
+    $("connection-status").textContent = "Connection test failed: " + error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+</script>
 </body>
 </html>

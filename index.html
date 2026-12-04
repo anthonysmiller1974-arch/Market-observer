@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Market Observer</title>
+<style>
+:root{color-scheme:dark;font-family:Arial,sans-serif;background:#10151d;color:#edf2f7}*{box-sizing:border-box}body{margin:0;padding:20px;max-width:1100px;margin-inline:auto}.panel{background:#1b2532;border:1px solid #344255;border-radius:12px;padding:16px;margin:12px 0}.muted{color:#aab7c7}.prices{display:grid;grid-template-columns:1fr 1fr;gap:12px}.price{font-size:clamp(1.8rem,5vw,3rem);font-weight:700}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.value{font-size:1.4rem;font-weight:700}.placeholder{min-height:100px;display:grid;place-items:center;border:1px dashed #53657b;border-radius:8px;color:#aab7c7;text-align:center;padding:12px}@media(max-width:600px){.prices{grid-template-columns:1fr}.stats{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><h1>Market Observer</h1><p class="muted">Bitcoin and Kalshi market behavior research</p></header>
+<section class="panel"><h2>Contract time remaining</h2><div class="value" id="remaining">Waiting for live market connection</div></section>
+<section class="prices">
+<div class="panel"><h2>External BTC reference</h2><div class="price" id="external-price">—</div><p class="muted">Independent reference feed; not used as Kalshi market data.</p></div>
+<div class="panel"><h2>Kalshi displayed BTC price</h2><div class="price" id="kalshi-price">—</div><p class="muted">Source for observing the Kalshi market.</p></div>
+</section>
+<section class="panel"><h2>Target and distance to target</h2><div class="stats"><div><div class="muted">Contract target</div><div class="value" id="target">—</div></div><div><div class="muted">Current Kalshi price</div><div class="value" id="current">—</div></div><div><div class="muted">Distance to target</div><div class="value" id="distance">—</div></div></div></section>
+<section class="panel"><h2>BTC price graph</h2><div class="placeholder">Chart will appear when synchronized live data is connected.</div></section>
+<section class="panel"><h2>Kalshi contract bid / ask</h2><div class="stats"><div><div class="muted">YES bid / ask</div><div class="value">— / —</div></div><div><div class="muted">NO bid / ask</div><div class="value">— / —</div></div><div><div class="muted">Market status</div><div class="value">Not connected</div></div></div></section>
+<section class="panel"><h2>Kalshi full order book</h2><div class="placeholder">YES and NO price levels, quantities, and depth changes will appear here after the Kalshi order-book connection is implemented.</div></section>
+<section class="panel"><h2>Kalshi executed trades</h2><div class="placeholder">Timestamped executed trades will appear here after the public trade stream is connected.</div></section>
+<p class="muted">Research and market observation only. No trade execution or betting instructions. Live data connections are not configured in this initial layout.</p>
+</body>
+</html>

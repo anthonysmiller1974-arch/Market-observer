@@ -301,6 +301,7 @@ function drawComparisonChart() {
     pts.forEach((p,n)=>{const x=left+(p.t-t0)/(t1-t0)*(right-left);if(n===0)ctx.moveTo(x,y(p.v));else ctx.lineTo(x,y(p.v));});ctx.stroke();
     const v=pts[pts.length-1].v;ctx.fillStyle="#dce6f2";ctx.fillText((v>=0?"+":"")+v.toFixed(3)+"%",8,top+44);
   });
+  if(allTimes.length){ctx.fillStyle="#aab7c7";ctx.font="11px Arial";ctx.textAlign="left";ctx.fillText(new Date(sharedStart).toLocaleTimeString(),left,294);ctx.textAlign="right";ctx.fillText(new Date(sharedEnd).toLocaleTimeString(),right,294);ctx.textAlign="left";}
 }
 function updateKalshiComparison() {
   const yes=[...liveBook.yes.keys()].map(Number),no=[...liveBook.no.keys()].map(Number);

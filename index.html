@@ -85,11 +85,22 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right
   </div>
 </section>
 
-<section class="panel"><h2>BTC price graph</h2><div class="placeholder">Graph will be added after the reference-price feed is connected.</div></section>
+<section class="panel">
+<h2>Synchronized market comparison</h2>
+<p class="muted">Independent live feeds aligned by this device's receive timestamp. Each line shows percentage change from its own first sample, not raw price levels.</p>
+<div class="stats">
+<div><div class="muted">Coinbase BTC/USD</div><div class="value" id="coinbase-price">—</div><div class="muted" id="coinbase-status">Not connected</div></div>
+<div><div class="muted">Kraken BTC/USD</div><div class="value" id="kraken-price">—</div><div class="muted" id="kraken-status">Not connected</div></div>
+<div><div class="muted">Kalshi YES midpoint</div><div class="value" id="kalshi-midpoint">—</div><div class="muted" id="kalshi-midpoint-status">Waiting for order book</div></div>
+</div>
+<canvas id="comparison-chart" height="300" style="display:block;width:100%;height:300px;background:#111a25;border-radius:8px;margin-top:12px"></canvas>
+<p class="muted">A visual timing comparison is an initial research tool, not proof that one source leads another. We'll need synchronized recordings and repeated tests.</p>
+</section>
 <p class="muted">Research and market observation only. No trade execution or betting instructions. The order book uses a live WebSocket stream after the initial snapshot. This page does not yet save a permanent history or connect external exchange feeds.</p>
 
 <script type="module">
 import { loadCurrentBtc15mMarket, loadMarketOrderbook, loadMarketTrades, summarizeOrderbook } from "./kalshi-data.js";
+import { connectReferenceFeeds } from "./reference-feeds.js";
 
 const $ = id => document.getElementById(id);
 const money = value => value == null || value === "" ? "—" : "$" + Number(value).toLocaleString("en-US", {minimumFractionDigits:2, maximumFractionDigits:2});
@@ -104,6 +115,9 @@ let reconnectTimer = null;
 let stopLive = false;
 let recording = false;
 let recordedEvents = [];
+let referenceFeedStop = null;
+const comparisonSeries = { kalshi: [], Coinbase: [], Kraken: [] };
+const MAX_CHART_POINTS = 1800;
 
 function recordEvent(row) {
   if (!recording) return;
@@ -119,7 +133,7 @@ function downloadRecording() {
     $("recorder-status").textContent = "No events recorded";
     return;
   }
-  const columns = ["local_receive_time","market_ticker","event_type","sequence","exchange_clock","exchange_timestamp","side","price_dollars","delta_contracts","resulting_level_size","snapshot_level_size"];
+  const columns = ["local_receive_time","market_ticker","event_type","sequence","exchange_clock","exchange_timestamp","side","price_dollars","delta_contracts","resulting_level_size","snapshot_level_size","source","reference_price_usd","yes_bid_dollars","no_bid_dollars","yes_midpoint_dollars"];
   const lines = [columns.join(",")];
   for (const event of recordedEvents) lines.push(columns.map(key => csvCell(event[key])).join(","));
   const blob = new Blob([lines.join("\r\n")], {type:"text/csv;charset=utf-8"});
@@ -256,6 +270,60 @@ function renderBook(element, levels) {
     : "<tr><td colspan='2'>No resting bids</td></tr>";
 }
 
+
+function addChartPoint(key, price, receivedAt = new Date().toISOString()) {
+  if (!Number.isFinite(price) || price <= 0) return;
+  const series = comparisonSeries[key];
+  series.push({time:Date.parse(receivedAt),price});
+  if(series.length>MAX_CHART_POINTS) series.splice(0,series.length-MAX_CHART_POINTS);
+  drawComparisonChart();
+}
+function drawComparisonChart() {
+  const canvas=$("comparison-chart"); if(!canvas) return;
+  const width=Math.max(300,canvas.clientWidth||300), height=300, ratio=window.devicePixelRatio||1;
+  canvas.width=Math.round(width*ratio); canvas.height=Math.round(height*ratio);
+  const ctx=canvas.getContext("2d"); ctx.scale(ratio,ratio); ctx.clearRect(0,0,width,height);
+  const rows=[["Coinbase","Coinbase BTC/USD"],["Kraken","Kraken BTC/USD"],["kalshi","Kalshi YES midpoint"]];
+  const left=76,right=width-12,rowH=78;
+  rows.forEach(([key,label],i)=>{
+    const data=comparisonSeries[key], top=8+i*96, bottom=top+rowH-15;
+    ctx.strokeStyle="#344255";ctx.beginPath();ctx.moveTo(left,top);ctx.lineTo(right,top);ctx.lineTo(right,bottom);ctx.stroke();
+    ctx.fillStyle="#dce6f2";ctx.font="12px Arial";ctx.fillText(label,left,top+12);
+    if(data.length<2){ctx.fillStyle="#aab7c7";ctx.fillText("Waiting for samples…",left+4,top+42);return;}
+    const base=data[0].price, pts=data.map(p=>({t:p.time,v:(p.price/base-1)*100}));
+    const min=Math.min(0,...pts.map(p=>p.v)),max=Math.max(0,...pts.map(p=>p.v)),span=Math.max(.0001,max-min);
+    const t0=pts[0].t,t1=Math.max(pts[pts.length-1].t,t0+1);
+    const y=v=>bottom-((v-min)/span)*(bottom-top-18);
+    ctx.strokeStyle="#73849a";ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(left,y(0));ctx.lineTo(right,y(0));ctx.stroke();ctx.setLineDash([]);
+    ctx.strokeStyle=i===0?"#65b5ff":i===1?"#f4c56a":"#75d69c";ctx.lineWidth=2;ctx.beginPath();
+    pts.forEach((p,n)=>{const x=left+(p.t-t0)/(t1-t0)*(right-left);if(n===0)ctx.moveTo(x,y(p.v));else ctx.lineTo(x,y(p.v));});ctx.stroke();
+    const v=pts[pts.length-1].v;ctx.fillStyle="#dce6f2";ctx.fillText((v>=0?"+":"")+v.toFixed(3)+"%",8,top+44);
+  });
+}
+function updateKalshiComparison() {
+  const yes=[...liveBook.yes.keys()].map(Number),no=[...liveBook.no.keys()].map(Number);
+  if(!yes.length||!no.length)return;
+  const bid=Math.max(...yes), noBid=Math.max(...no), midpoint=(bid+1-noBid)/2;
+  $("kalshi-midpoint").textContent=(midpoint*100).toFixed(1)+"¢";
+  $("kalshi-midpoint-status").textContent="Local receive time: "+new Date().toLocaleTimeString();
+  addChartPoint("kalshi",midpoint);
+  recordEvent({event_type:"kalshi_quote",sequence:lastSequence??"",yes_bid_dollars:bid,no_bid_dollars:noBid,yes_midpoint_dollars:midpoint});
+}
+function startReferenceFeeds() {
+  if(referenceFeedStop)return;
+  referenceFeedStop=connectReferenceFeeds({
+    onStatus(source,status){const el=$(source.toLowerCase()+"-status");if(el)el.textContent=status;},
+    onPrice(tick){
+      const el=$(tick.source.toLowerCase()+"-price");
+      if(el)el.textContent="$"+tick.price.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+      addChartPoint(tick.source,tick.price,tick.receivedAt);
+      recordEvent({event_type:"reference_price",source:tick.source,reference_price_usd:tick.price,exchange_timestamp:tick.exchangeTime||""});
+    }
+  });
+}
+window.addEventListener("resize",drawComparisonChart);
+startReferenceFeeds();
+
 function renderLiveBook() {
   const yes = [...liveBook.yes.entries()].map(([price, size]) => ({price:Number(price),size}));
   const no = [...liveBook.no.entries()].map(([price, size]) => ({price:Number(price),size}));
@@ -290,6 +358,7 @@ function applyDelta(message) {
   if (next <= 0.000001) levels.delete(price);
   else levels.set(price, next);
   renderLiveBook();
+  updateKalshiComparison();
 }
 
 function connectKalshiLive(ticker) {
@@ -327,6 +396,7 @@ function connectKalshiLive(ticker) {
     if (packet.type === "orderbook_snapshot" && packet.msg) {
       replaceBook(packet.msg);
       lastSequence = Number.isFinite(Number(packet.seq)) ? Number(packet.seq) : null;
+      updateKalshiComparison();
       for (const [price, size] of (packet.msg.yes_dollars_fp || packet.msg.yes_dollars || [])) {
         recordEvent({event_type:"snapshot_level",sequence:lastSequence,exchange_clock:packet.msg.clock ?? "",exchange_timestamp:packet.msg.ts ?? packet.msg.ts_ms ?? "",side:"yes",price_dollars:price,snapshot_level_size:size});
       }

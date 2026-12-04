@@ -16,7 +16,8 @@
 button{background:#78a9ff;color:#10151d;border:0;border-radius:8px;padding:12px 18px;font-weight:700;font-size:1rem}
 table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right;padding:7px;border-bottom:1px solid #344255}th:first-child,td:first-child{text-align:left}
 .table-wrap{overflow-x:auto}.columns{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-@media(max-width:600px){.prices,.stats,.columns{grid-template-columns:1fr}}
+.quote-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+@media(max-width:600px){.prices,.stats,.columns{grid-template-columns:1fr}.quote-strip{grid-template-columns:1fr 1fr}}
 </style>
 </head>
 <body>
@@ -51,10 +52,8 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right
 <section class="panel">
   <h2>Full Kalshi order book</h2>
   <p id="orderbook-live-status" class="muted">Live order-book stream not connected.</p>
-  <div class="columns">
-    <div><h3>YES bids</h3><div class="table-wrap"><table><thead><tr><th>Price</th><th>Contracts</th></tr></thead><tbody id="yes-book"><tr><td colspan="2">Waiting for data</td></tr></tbody></table></div></div>
-    <div><h3>NO bids</h3><div class="table-wrap"><table><thead><tr><th>Price</th><th>Contracts</th></tr></thead><tbody id="no-book"><tr><td colspan="2">Waiting for data</td></tr></tbody></table></div></div>
-  </div>
+  <p class="muted">YES and NO bids share one YES-equivalent price ladder. NO prices are flipped to their complementary YES price.</p>
+  <div class="table-wrap"><table><thead><tr><th>YES-equivalent price</th><th>YES contracts</th><th>NO contracts</th></tr></thead><tbody id="combined-book"><tr><td colspan="3">Waiting for data</td></tr></tbody></table></div>
 </section>
 
 <section class="panel">
@@ -88,10 +87,15 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right
 <section class="panel">
 <h2>Synchronized market comparison</h2>
 <p class="muted">Independent live feeds aligned by this device's receive timestamp. Each line shows percentage change from its own first sample, not raw price levels.</p>
-<div class="stats">
+<div class="quote-strip">
+<div><div class="muted">Kalshi displayed price (last trade)</div><div class="value" id="kalshi-last-price-graph">—</div><div class="muted" id="kalshi-last-status">Waiting for ticker</div></div>
+<div><div class="muted">Best YES bid</div><div class="value" id="graph-yes-bid">—</div></div>
+<div><div class="muted">Best NO bid</div><div class="value" id="graph-no-bid">—</div></div>
+<div><div class="muted">Order-book midpoint</div><div class="value" id="kalshi-midpoint">—</div></div>
+</div>
+<div class="stats" style="margin-top:12px">
 <div><div class="muted">Coinbase BTC/USD</div><div class="value" id="coinbase-price">—</div><div class="muted" id="coinbase-status">Not connected</div></div>
 <div><div class="muted">Kraken BTC/USD</div><div class="value" id="kraken-price">—</div><div class="muted" id="kraken-status">Not connected</div></div>
-<div><div class="muted">Kalshi YES midpoint</div><div class="value" id="kalshi-midpoint">—</div><div class="muted" id="kalshi-midpoint-status">Waiting for order book</div></div>
 </div>
 <canvas id="comparison-chart" height="300" style="display:block;width:100%;height:300px;background:#111a25;border-radius:8px;margin-top:12px"></canvas>
 <p class="muted">A visual timing comparison is an initial research tool, not proof that one source leads another. We'll need synchronized recordings and repeated tests.</p>
@@ -116,7 +120,7 @@ let stopLive = false;
 let recording = false;
 let recordedEvents = [];
 let referenceFeedStop = null;
-const comparisonSeries = { kalshi: [], Coinbase: [], Kraken: [] };
+const comparisonSeries = { kalshiLastTrade: [], Coinbase: [], Kraken: [] };
 const MAX_CHART_POINTS = 1800;
 
 function recordEvent(row) {
@@ -283,7 +287,7 @@ function drawComparisonChart() {
   const width=Math.max(300,canvas.clientWidth||300), height=300, ratio=window.devicePixelRatio||1;
   canvas.width=Math.round(width*ratio); canvas.height=Math.round(height*ratio);
   const ctx=canvas.getContext("2d"); ctx.scale(ratio,ratio); ctx.clearRect(0,0,width,height);
-  const rows=[["Coinbase","Coinbase BTC/USD"],["Kraken","Kraken BTC/USD"],["kalshi","Kalshi YES midpoint"]];
+  const rows=[["Coinbase","Coinbase BTC/USD"],["Kraken","Kraken BTC/USD"],["kalshiLastTrade","Kalshi displayed last-trade price"]];
   const allTimes=rows.flatMap(([key])=>comparisonSeries[key].map(p=>p.time));
   const sharedStart=allTimes.length?Math.min(...allTimes):0, sharedEnd=allTimes.length?Math.max(...allTimes):sharedStart+1;
   const left=76,right=width-12,rowH=78;
@@ -305,12 +309,20 @@ function drawComparisonChart() {
 }
 function updateKalshiComparison() {
   const yes=[...liveBook.yes.keys()].map(Number),no=[...liveBook.no.keys()].map(Number);
-  if(!yes.length||!no.length)return;
-  const bid=Math.max(...yes), noBid=Math.max(...no), midpoint=(bid+1-noBid)/2;
-  $("kalshi-midpoint").textContent=(midpoint*100).toFixed(1)+"¢";
-  $("kalshi-midpoint-status").textContent="Local receive time: "+new Date().toLocaleTimeString();
-  addChartPoint("kalshi",midpoint);
-  recordEvent({event_type:"kalshi_quote",sequence:lastSequence??"",yes_bid_dollars:bid,no_bid_dollars:noBid,yes_midpoint_dollars:midpoint});
+  const bid=yes.length?Math.max(...yes):null,noBid=no.length?Math.max(...no):null;
+  const midpoint=bid!=null&&noBid!=null?(bid+1-noBid)/2:null;
+  $("graph-yes-bid").textContent=cents(bid);
+  $("graph-no-bid").textContent=cents(noBid);
+  $("kalshi-midpoint").textContent=cents(midpoint);
+  recordEvent({event_type:"kalshi_quote",sequence:lastSequence??"",yes_bid_dollars:bid??"",no_bid_dollars:noBid??"",yes_midpoint_dollars:midpoint??""});
+}
+function updateKalshiLastTrade(rawPrice,receivedAt=new Date().toISOString(),exchangeTime="") {
+  const price=Number(rawPrice);
+  if(!Number.isFinite(price)||price<=0||price>=1)return;
+  $("kalshi-last-price-graph").textContent=cents(price);
+  $("kalshi-last-status").textContent="Live ticker · "+new Date(receivedAt).toLocaleTimeString();
+  addChartPoint("kalshiLastTrade",price,receivedAt);
+  recordEvent({event_type:"kalshi_last_trade",source:"Kalshi",price_dollars:price,exchange_timestamp:exchangeTime});
 }
 function startReferenceFeeds() {
   if(referenceFeedStop)return;
@@ -327,15 +339,20 @@ function startReferenceFeeds() {
 window.addEventListener("resize",drawComparisonChart);
 startReferenceFeeds();
 
+function renderCombinedBook(yesLevels,noLevels) {
+  const ladder=new Map();
+  for(const level of yesLevels){const key=Number(level.price).toFixed(4),row=ladder.get(key)||{price:Number(key),yes:0,no:0};row.yes=Number(level.size);ladder.set(key,row);}
+  for(const level of noLevels){const key=(1-Number(level.price)).toFixed(4),row=ladder.get(key)||{price:Number(key),yes:0,no:0};row.no=Number(level.size);ladder.set(key,row);}
+  const rows=[...ladder.values()].sort((a,b)=>b.price-a.price);
+  $("combined-book").innerHTML=rows.length?rows.map(r=>"<tr><td>"+cents(r.price)+"</td><td>"+(r.yes?Number(r.yes).toLocaleString("en-US"):"—")+"</td><td>"+(r.no?Number(r.no).toLocaleString("en-US"):"—")+"</td></tr>").join(""):"<tr><td colspan='3'>No resting bids</td></tr>";
+}
 function renderLiveBook() {
-  const yes = [...liveBook.yes.entries()].map(([price, size]) => ({price:Number(price),size}));
-  const no = [...liveBook.no.entries()].map(([price, size]) => ({price:Number(price),size}));
-  renderBook($("yes-book"), yes);
-  renderBook($("no-book"), no);
-  const yesBid = yes.length ? Math.max(...yes.map(x => x.price)) : null;
-  const noBid = no.length ? Math.max(...no.map(x => x.price)) : null;
-  $("yes-quote").textContent = cents(yesBid) + " / " + cents(noBid == null ? null : 1 - noBid);
-  $("no-quote").textContent = cents(noBid) + " / " + cents(yesBid == null ? null : 1 - yesBid);
+  const yes=[...liveBook.yes.entries()].map(([price,size])=>({price:Number(price),size}));
+  const no=[...liveBook.no.entries()].map(([price,size])=>({price:Number(price),size}));
+  renderCombinedBook(yes,no);
+  const yesBid=yes.length?Math.max(...yes.map(x=>x.price)):null,noBid=no.length?Math.max(...no.map(x=>x.price)):null;
+  $("yes-quote").textContent=cents(yesBid)+" / "+cents(noBid==null?null:1-noBid);
+  $("no-quote").textContent=cents(noBid)+" / "+cents(yesBid==null?null:1-yesBid);
 }
 
 function replaceBook(message) {
@@ -383,7 +400,7 @@ function connectKalshiLive(ticker) {
     socket.send(JSON.stringify({
       id: 1,
       cmd: "subscribe",
-      params: { channels: ["orderbook_delta"], market_tickers: [ticker] }
+      params: { channels: ["orderbook_delta","ticker"], market_tickers: [ticker] }
     }));
     $("orderbook-live-status").textContent = "Connected. Waiting for Kalshi's initial full-book snapshot…";
   });
@@ -394,6 +411,12 @@ function connectKalshiLive(ticker) {
     try { packet = JSON.parse(event.data); } catch { return; }
     if (packet.type === "error" || packet.error) {
       $("orderbook-live-status").textContent = "Kalshi stream reported: " + JSON.stringify(packet.msg || packet.error || packet).slice(0, 220);
+      return;
+    }
+    if (packet.type === "ticker" && packet.msg) {
+      const msg=packet.msg;
+      const raw=msg.price_dollars_fp ?? msg.price_dollars ?? (msg.price!=null?Number(msg.price)/100:null);
+      if(raw!=null) updateKalshiLastTrade(raw,new Date().toISOString(),msg.ts ?? msg.ts_ms ?? "");
       return;
     }
     if (packet.type === "orderbook_snapshot" && packet.msg) {
@@ -469,8 +492,9 @@ $("load-kalshi").addEventListener("click", async () => {
     $("yes-quote").textContent = cents(book.yesBid) + " / " + cents(book.yesAsk);
     $("no-quote").textContent = cents(book.noBid) + " / " + cents(book.noAsk);
     $("last-price").textContent = cents(market.last_price_dollars);
-    renderBook($("yes-book"), book.yes);
-    renderBook($("no-book"), book.no);
+    if(market.last_price_dollars!=null) updateKalshiLastTrade(market.last_price_dollars);
+    else if(market.last_price!=null) updateKalshiLastTrade(Number(market.last_price)/100);
+    renderCombinedBook(book.yes,book.no);
     const trades = tradeResponse.trades || [];
     $("trades").innerHTML = trades.length
       ? trades.slice(0, 50).map(t => {

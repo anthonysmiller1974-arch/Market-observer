@@ -1,0 +1,100 @@
+name: Market Observer live Kalshi stream check
+
+on:
+  push:
+    paths:
+      - ".github/workflows/market-observer-live-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kalshi-websocket:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Connect to current BTC 15-minute market and verify live order book
+        env:
+          WORKER: https://kalshi-analyzer.anthonysmiller1974.workers.dev
+        run: |
+          node --input-type=module <<'NODE'
+          const base = process.env.WORKER;
+          const marketResponse = await fetch(base + "/markets?series_ticker=KXBTC15M&status=open&limit=20", { cache: "no-store" });
+          if (!marketResponse.ok) throw new Error("Market lookup HTTP " + marketResponse.status);
+          const data = await marketResponse.json();
+          const now = Date.now();
+          const market = (data.markets || [])
+            .filter(m => m.ticker && m.close_time && Date.parse(m.close_time) > now)
+            .sort((a,b) => Date.parse(a.close_time) - Date.parse(b.close_time))
+            .find(m => !m.open_time || Date.parse(m.open_time) <= now);
+          if (!market) throw new Error("No current open KXBTC15M market returned");
+          console.log("Selected market:", market.ticker, "closes:", market.close_time);
+
+          const url = base.replace(/^https:/, "wss:") + "/ws/kalshi?ticker=" + encodeURIComponent(market.ticker);
+          const ws = new WebSocket(url);
+          let snapshot = false;
+          let deltas = 0;
+          let subscribed = false;
+          let finished = false;
+
+          const finish = (ok, reason) => {
+            if (finished) return;
+            finished = true;
+            console.log("RESULT:", JSON.stringify({ ok, reason, ticker: market.ticker, subscribed, snapshot, deltas }));
+            try { ws.close(); } catch {}
+            if (!ok) process.exitCode = 1;
+          };
+
+          const timer = setTimeout(() => finish(snapshot, snapshot
+            ? "Snapshot received; no delta arrived during the observation window"
+            : "Timed out before receiving an order-book snapshot"), 25000);
+
+          ws.addEventListener("open", () => {
+            console.log("Worker WebSocket handshake succeeded");
+            ws.send(JSON.stringify({
+              id: 1,
+              cmd: "subscribe",
+              params: { channels: ["orderbook_delta"], market_tickers: [market.ticker] }
+            }));
+          });
+
+          ws.addEventListener("message", event => {
+            let packet;
+            try { packet = JSON.parse(event.data); }
+            catch { console.log("Non-JSON WebSocket message received"); return; }
+            console.log("Kalshi message:", packet.type || "unknown", "seq:", packet.seq ?? "—");
+            if (packet.type === "error" || packet.error) {
+              clearTimeout(timer);
+              finish(false, JSON.stringify(packet.msg || packet.error || packet));
+              return;
+            }
+            if (packet.type === "subscribed") subscribed = true;
+            if (packet.type === "orderbook_snapshot") {
+              snapshot = true;
+              const msg = packet.msg || {};
+              console.log("Snapshot levels:", {
+                yes: (msg.yes_dollars_fp || msg.yes_dollars || []).length,
+                no: (msg.no_dollars_fp || msg.no_dollars || []).length,
+                exchangeClock: msg.clock
+              });
+              if (deltas >= 1) { clearTimeout(timer); finish(true, "Snapshot and at least one live delta received"); }
+            }
+            if (packet.type === "orderbook_delta") {
+              deltas++;
+              if (snapshot) { clearTimeout(timer); finish(true, "Snapshot and live delta received"); }
+            }
+          });
+
+          ws.addEventListener("error", () => {
+            clearTimeout(timer);
+            finish(false, "Browser-compatible WebSocket client reported a connection error");
+          });
+          ws.addEventListener("close", event => {
+            console.log("WebSocket closed:", event.code, event.reason);
+            if (!finished) {
+              clearTimeout(timer);
+              finish(false, "Connection closed before a verified snapshot");
+            }
+          });
+          NODE

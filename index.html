@@ -73,6 +73,18 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right
   <div class="table-wrap"><table><thead><tr><th>Time</th><th>Side</th><th>Price</th><th>Contracts</th><th>Block?</th></tr></thead><tbody id="trades"><tr><td colspan="5">Waiting for data</td></tr></tbody></table></div>
 </section>
 
+
+<section class="panel">
+  <h2>Analyze a saved CSV recording</h2>
+  <p class="muted">Choose the CSV you downloaded. It is read on this device only; it is not uploaded or sent anywhere.</p>
+  <input id="csv-file" type="file" accept=".csv,text/csv" style="max-width:100%;margin:8px 0;color:#edf2f7">
+  <p id="csv-status" class="muted">No file selected.</p>
+  <div id="csv-report" class="panel" style="display:none">
+    <h3>Recording report</h3>
+    <pre id="csv-report-text" style="white-space:pre-wrap;overflow-wrap:anywhere;font: .95rem/1.5 Arial,sans-serif"></pre>
+  </div>
+</section>
+
 <section class="panel"><h2>BTC price graph</h2><div class="placeholder">Graph will be added after the reference-price feed is connected.</div></section>
 <p class="muted">Research and market observation only. No trade execution or betting instructions. The order book uses a live WebSocket stream after the initial snapshot. This page does not yet save a permanent history or connect external exchange feeds.</p>
 
@@ -141,6 +153,100 @@ $("stop-download").addEventListener("click", () => {
   $("start-recording").disabled = false;
   $("stop-download").disabled = true;
   downloadRecording();
+});
+
+
+function parseCsv(text) {
+  const rows = [];
+  let row = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") { row.push(cell); cell = ""; }
+    else if (ch === "\n") { row.push(cell.replace(/\r$/, "")); rows.push(row); row = []; cell = ""; }
+    else cell += ch;
+  }
+  if (cell.length || row.length) { row.push(cell.replace(/\r$/, "")); rows.push(row); }
+  if (!rows.length) return [];
+  const headers = rows.shift().map(h => h.trim());
+  return rows.filter(r => r.some(v => v !== "")).map(r => Object.fromEntries(headers.map((h,i) => [h, r[i] ?? ""])));
+}
+function analyzeCsv(rows) {
+  const counts = {};
+  const tickers = new Set();
+  const times = [];
+  const sequences = new Map();
+  let deltas = 0, snapshotLevels = 0, startLevels = 0;
+  const sides = {yes:0,no:0};
+  for (const r of rows) {
+    const type = r.event_type || "(unknown)";
+    counts[type] = (counts[type] || 0) + 1;
+    if (r.market_ticker) tickers.add(r.market_ticker);
+    if (r.local_receive_time) times.push(r.local_receive_time);
+    if (type === "orderbook_delta") {
+      deltas++;
+      if (r.side === "yes" || r.side === "no") sides[r.side]++;
+    }
+    if (type === "snapshot_level") snapshotLevels++;
+    if (type === "recording_start_snapshot") startLevels++;
+    if (r.sequence !== "" && r.sequence != null && (type === "orderbook_delta" || type === "snapshot_level")) {
+      const key = r.market_ticker || "(unknown ticker)";
+      if (!sequences.has(key)) sequences.set(key, new Set());
+      const n = Number(r.sequence);
+      if (Number.isSafeInteger(n)) sequences.get(key).add(n);
+    }
+  }
+  times.sort();
+  const gaps = [];
+  for (const [ticker, seqSet] of sequences) {
+    const seq = [...seqSet].sort((a,b)=>a-b);
+    let missing = 0;
+    for (let i=1;i<seq.length;i++) if (seq[i] > seq[i-1]+1) missing += seq[i]-seq[i-1]-1;
+    gaps.push({ticker, unique:seq.length, missing});
+  }
+  const durationMs = times.length > 1 ? Date.parse(times[times.length-1]) - Date.parse(times[0]) : 0;
+  const minutes = durationMs > 0 ? durationMs/60000 : 0;
+  const lines = [
+    "Rows recorded: " + rows.length,
+    "Recording began: " + (times[0] || "not available"),
+    "Recording ended: " + (times[times.length-1] || "not available"),
+    "Elapsed time: " + (minutes > 0 ? minutes.toFixed(1) + " minutes" : "not enough timestamps"),
+    "Market ticker(s): " + (tickers.size ? [...tickers].join(", ") : "not available"),
+    "",
+    "Event breakdown:",
+    ...Object.entries(counts).sort((a,b)=>b[1]-a[1]).map(([k,v])=>"  " + k + ": " + v),
+    "",
+    "Order-book changes: " + deltas + (minutes > 0 ? " (" + (deltas/minutes).toFixed(1) + " per minute)" : ""),
+    "YES-side changes: " + sides.yes,
+    "NO-side changes: " + sides.no,
+    "Initial WebSocket snapshot levels: " + snapshotLevels,
+    "Book levels captured when recording started: " + startLevels,
+    "",
+    "Sequence check (unique observed sequence numbers):",
+    ...gaps.map(g=>"  " + g.ticker + ": " + g.unique + " sequence numbers; " + g.missing + " missing number(s) between observed values"),
+    "",
+    "Note: sequence gaps are a warning for review, not proof of lost data; reconnects and market changes can affect this count."
+  ];
+  return lines.join("\n");
+}
+$("csv-file").addEventListener("change", async event => {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+  $("csv-status").textContent = "Reading " + file.name + "…";
+  try {
+    const rows = parseCsv(await file.text());
+    if (!rows.length || !("event_type" in rows[0])) throw new Error("This does not look like a Market Observer recording CSV.");
+    $("csv-report-text").textContent = analyzeCsv(rows);
+    $("csv-report").style.display = "block";
+    $("csv-status").textContent = "Analysis complete. The file stayed on this device.";
+  } catch (error) {
+    $("csv-report").style.display = "none";
+    $("csv-status").textContent = "Could not analyze this file: " + error.message;
+  }
 });
 
 function renderBook(element, levels) {

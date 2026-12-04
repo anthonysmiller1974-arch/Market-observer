@@ -17,6 +17,13 @@ button{background:#78a9ff;color:#10151d;border:0;border-radius:8px;padding:12px 
 table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right;padding:7px;border-bottom:1px solid #344255}th:first-child,td:first-child{text-align:left}
 .table-wrap{overflow-x:auto}.columns{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .quote-strip{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.live-indicator{display:flex;align-items:center;gap:10px;padding:12px 14px;border:1px solid #53657b;border-radius:10px;background:#111a25;font-weight:700;margin:10px 0}
+.live-dot{width:11px;height:11px;border-radius:50%;background:#8a98a8;flex:0 0 auto}
+.live-indicator[data-state="live"]{border-color:#287b55}.live-indicator[data-state="live"] .live-dot{background:#35d07f;box-shadow:0 0 10px #35d07f}
+.live-indicator[data-state="bad"]{border-color:#9a4545}.live-indicator[data-state="bad"] .live-dot{background:#ff6868}
+.book-note{font-size:.9rem}.book-full{margin-top:12px}.book-full summary{cursor:pointer;color:#b9c9dc;padding:8px 0;font-weight:700}
+#combined-book tr:first-child{background:#26384b}#combined-book td{padding:9px 7px}
+@media(max-width:600px){.prices,.stats,.columns{grid-template-columns:1fr}.quote-strip{grid-template-columns:1fr 1fr}.panel{padding:12px}table{font-size:.82rem}}
 @media(max-width:600px){.prices,.stats,.columns{grid-template-columns:1fr}.quote-strip{grid-template-columns:1fr 1fr}}
 </style>
 </head>
@@ -27,7 +34,8 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right
   <h2>Kalshi data connection</h2>
   <p class="muted">This first test uses Kalshi's public REST market-data endpoints. No API key is stored in this page.</p>
   <button id="load-kalshi" type="button">Load current Kalshi BTC 15-minute market</button>
-  <p id="connection-status" class="muted">Not connected yet. Tap the button to request the current market, order book, and recent trades.</p>
+  <p id="connection-status" class="muted">Not connected yet. Tap the button to load the market and start the live stream.</p>
+  <div id="orderbook-live-status" class="live-indicator" data-state="idle"><span class="live-dot"></span><span>NOT CONNECTED — load a market to start the Kalshi live feed.</span></div>
   <div class="stats">
     <div><div class="muted">Market ticker</div><div class="value" id="market-ticker">—</div></div>
     <div><div class="muted">Time remaining</div><div class="value" id="remaining">—</div></div>
@@ -50,10 +58,10 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right
 </section>
 
 <section class="panel">
-  <h2>Full Kalshi order book</h2>
-  <p id="orderbook-live-status" class="muted">Live order-book stream not connected.</p>
-  <p class="muted">YES and NO bids share one YES-equivalent price ladder. NO prices are flipped to their complementary YES price.</p>
+  <h2>Kalshi order book — active prices</h2>
+  <p class="muted book-note">Compact view around the YES/NO meeting area. Prices use one YES-equivalent scale.</p>
   <div class="table-wrap"><table><thead><tr><th>YES-equivalent price</th><th>YES contracts</th><th>NO contracts</th></tr></thead><tbody id="combined-book"><tr><td colspan="3">Waiting for data</td></tr></tbody></table></div>
+  <details class="book-full"><summary>Show full order book depth</summary><div class="table-wrap"><table><thead><tr><th>YES-equivalent price</th><th>YES contracts</th><th>NO contracts</th></tr></thead><tbody id="combined-book-full"><tr><td colspan="3">Waiting for data</td></tr></tbody></table></div></details>
 </section>
 
 <section class="panel">
@@ -344,7 +352,17 @@ function renderCombinedBook(yesLevels,noLevels) {
   for(const level of yesLevels){const key=Number(level.price).toFixed(4),row=ladder.get(key)||{price:Number(key),yes:0,no:0};row.yes=Number(level.size);ladder.set(key,row);}
   for(const level of noLevels){const key=(1-Number(level.price)).toFixed(4),row=ladder.get(key)||{price:Number(key),yes:0,no:0};row.no=Number(level.size);ladder.set(key,row);}
   const rows=[...ladder.values()].sort((a,b)=>b.price-a.price);
-  $("combined-book").innerHTML=rows.length?rows.map(r=>"<tr><td>"+cents(r.price)+"</td><td>"+(r.yes?Number(r.yes).toLocaleString("en-US"):"—")+"</td><td>"+(r.no?Number(r.no).toLocaleString("en-US"):"—")+"</td></tr>").join(""):"<tr><td colspan='3'>No resting bids</td></tr>";
+  const yesBest=liveBook.yes.size?Math.max(...[...liveBook.yes.keys()].map(Number)):null;
+  const noBest=liveBook.no.size?1-Math.max(...[...liveBook.no.keys()].map(Number)):null;
+  const center=yesBest!=null&&noBest!=null?(yesBest+noBest)/2:(yesBest??noBest);
+  let active=rows;
+  if(rows.length&&Number.isFinite(center)){
+    const nearest=rows.reduce((best,row,i)=>Math.abs(row.price-center)<Math.abs(rows[best].price-center)?i:best,0);
+    active=rows.slice(Math.max(0,nearest-4),Math.min(rows.length,nearest+5));
+  } else active=rows.slice(0,9);
+  const renderRows=list=>list.length?list.map(r=>"<tr><td>"+cents(r.price)+"</td><td>"+(r.yes?Number(r.yes).toLocaleString("en-US"):"—")+"</td><td>"+(r.no?Number(r.no).toLocaleString("en-US"):"—")+"</td></tr>").join(""):"<tr><td colspan='3'>No resting bids</td></tr>";
+  $("combined-book").innerHTML=renderRows(active);
+  const full=$("combined-book-full"); if(full) full.innerHTML=renderRows(rows);
 }
 function renderLiveBook() {
   const yes=[...liveBook.yes.entries()].map(([price,size])=>({price:Number(price),size}));
@@ -381,6 +399,13 @@ function applyDelta(message) {
   updateKalshiComparison();
 }
 
+function setLiveStatus(state, message) {
+  const el=$("orderbook-live-status");
+  if(!el)return;
+  el.dataset.state=state==="live"?"live":state==="bad"?"bad":"idle";
+  el.innerHTML='<span class="live-dot"></span><span>'+esc(message)+'</span>';
+}
+
 function connectKalshiLive(ticker) {
   stopLive = false;
   activeTicker = ticker;
@@ -390,7 +415,7 @@ function connectKalshiLive(ticker) {
     try { liveSocket.close(); } catch {}
   }
   const url = "wss://kalshi-analyzer.anthonysmiller1974.workers.dev/ws/kalshi?ticker=" + encodeURIComponent(ticker);
-  $("orderbook-live-status").textContent = "Connecting to Kalshi's authenticated live order-book stream…";
+  setLiveStatus("connecting", "CONNECTING — opening Kalshi live order-book stream…");
   const socket = new WebSocket(url);
   liveSocket = socket;
 
@@ -402,7 +427,7 @@ function connectKalshiLive(ticker) {
       cmd: "subscribe",
       params: { channels: ["orderbook_delta","ticker"], market_tickers: [ticker] }
     }));
-    $("orderbook-live-status").textContent = "Connected. Waiting for Kalshi's initial full-book snapshot…";
+    setLiveStatus("connecting", "CONNECTED — waiting for the initial order-book snapshot.");
   });
 
   socket.addEventListener("message", event => {
@@ -410,7 +435,7 @@ function connectKalshiLive(ticker) {
     let packet;
     try { packet = JSON.parse(event.data); } catch { return; }
     if (packet.type === "error" || packet.error) {
-      $("orderbook-live-status").textContent = "Kalshi stream reported: " + JSON.stringify(packet.msg || packet.error || packet).slice(0, 220);
+      setLiveStatus("bad", "FEED ERROR — " + JSON.stringify(packet.msg || packet.error || packet).slice(0, 180));
       return;
     }
     if (packet.type === "ticker" && packet.msg) {
@@ -429,13 +454,13 @@ function connectKalshiLive(ticker) {
       for (const [price, size] of (packet.msg.no_dollars_fp || packet.msg.no_dollars || [])) {
         recordEvent({event_type:"snapshot_level",sequence:lastSequence,exchange_clock:packet.msg.clock ?? "",exchange_timestamp:packet.msg.ts ?? packet.msg.ts_ms ?? "",side:"no",price_dollars:price,snapshot_level_size:size});
       }
-      $("orderbook-live-status").textContent = "LIVE — full order book synchronized. Exchange clock " + (packet.msg.clock ?? "—") + ".";
+      setLiveStatus("live", "LIVE — full order book synchronized · exchange clock " + (packet.msg.clock ?? "—"));
       return;
     }
     if (packet.type === "orderbook_delta" && packet.msg) {
       const sequence = Number(packet.seq);
       if (lastSequence !== null && Number.isFinite(sequence) && sequence !== lastSequence + 1) {
-        $("orderbook-live-status").textContent = "Sequence gap detected. Reconnecting to rebuild a clean book…";
+        setLiveStatus("bad", "SEQUENCE GAP — reconnecting to rebuild a clean book.");
         socket.close();
         return;
       }
@@ -445,19 +470,19 @@ function connectKalshiLive(ticker) {
       const deltaPrice = String(packet.msg.price_dollars ?? "");
       const deltaLevels = deltaSide === "yes" ? liveBook.yes : deltaSide === "no" ? liveBook.no : null;
       recordEvent({event_type:"orderbook_delta",sequence:Number.isFinite(sequence) ? sequence : "",exchange_clock:packet.msg.clock ?? "",exchange_timestamp:packet.msg.ts ?? packet.msg.ts_ms ?? "",side:deltaSide,price_dollars:deltaPrice,delta_contracts:packet.msg.delta_fp ?? packet.msg.delta ?? "",resulting_level_size:deltaLevels ? (deltaLevels.get(deltaPrice) ?? 0) : ""});
-      $("orderbook-live-status").textContent = "LIVE — last order-book change " +
+      setLiveStatus("live", "LIVE — last book change " +
         (packet.msg.ts || (packet.msg.ts_ms ? new Date(packet.msg.ts_ms).toLocaleTimeString() : "just now")) +
-        " · exchange clock " + (packet.msg.clock ?? "—") + ".";
+        " · exchange clock " + (packet.msg.clock ?? "—"));
       return;
     }
     if (packet.type === "subscribed") {
-      $("orderbook-live-status").textContent = "Subscription accepted. Waiting for full order-book snapshot…";
+      setLiveStatus("connecting", "SUBSCRIPTION ACCEPTED — waiting for the full book.");
     }
   });
 
   socket.addEventListener("close", () => {
     if (socket !== liveSocket || stopLive) return;
-    $("orderbook-live-status").textContent = "Live stream disconnected. Reconnecting…";
+    setLiveStatus("bad", "DISCONNECTED — automatically reconnecting…");
     const delay = reconnectDelay;
     reconnectDelay = Math.min(reconnectDelay * 2, 15000);
     reconnectTimer = setTimeout(() => {
@@ -466,7 +491,7 @@ function connectKalshiLive(ticker) {
   });
 
   socket.addEventListener("error", () => {
-    if (socket === liveSocket) $("orderbook-live-status").textContent = "Live stream connection error; checking whether it can reconnect…";
+    if (socket === liveSocket) setLiveStatus("bad", "CONNECTION ERROR — checking whether the feed can reconnect…");
   });
 }
 
@@ -477,7 +502,7 @@ $("load-kalshi").addEventListener("click", async () => {
   if (reconnectTimer) clearTimeout(reconnectTimer);
   if (liveSocket) { try { liveSocket.close(); } catch {} }
   $("connection-status").textContent = "Requesting current BTC 15-minute market from Kalshi…";
-  $("orderbook-live-status").textContent = "Loading initial snapshot before starting live updates…";
+  setLiveStatus("connecting", "LOADING — getting the first market snapshot…");
   try {
     const market = await loadCurrentBtc15mMarket();
     const [bookResponse, tradeResponse] = await Promise.all([
@@ -508,7 +533,7 @@ $("load-kalshi").addEventListener("click", async () => {
     connectKalshiLive(market.ticker);
   } catch (error) {
     $("connection-status").textContent = "Connection test failed: " + error.message;
-    $("orderbook-live-status").textContent = "Live order-book stream not started because the initial market request failed.";
+    setLiveStatus("bad", "NOT STARTED — initial market request failed.");
   } finally {
     button.disabled = false;
   }

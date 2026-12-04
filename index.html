@@ -50,6 +50,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right
 
 <section class="panel">
   <h2>Full Kalshi order book</h2>
+  <p id="orderbook-live-status" class="muted">Live order-book stream not connected.</p>
   <div class="columns">
     <div><h3>YES bids</h3><div class="table-wrap"><table><thead><tr><th>Price</th><th>Contracts</th></tr></thead><tbody id="yes-book"><tr><td colspan="2">Waiting for data</td></tr></tbody></table></div></div>
     <div><h3>NO bids</h3><div class="table-wrap"><table><thead><tr><th>Price</th><th>Contracts</th></tr></thead><tbody id="no-book"><tr><td colspan="2">Waiting for data</td></tr></tbody></table></div></div>
@@ -62,7 +63,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right
 </section>
 
 <section class="panel"><h2>BTC price graph</h2><div class="placeholder">Graph will be added after the reference-price feed is connected.</div></section>
-<p class="muted">Research and market observation only. No trade execution or betting instructions. This test loads snapshots on demand; continuous WebSocket capture is not connected yet.</p>
+<p class="muted">Research and market observation only. No trade execution or betting instructions. The order book uses a live WebSocket stream after the initial snapshot. This page does not yet save a permanent history or connect external exchange feeds.</p>
 
 <script type="module">
 import { loadCurrentBtc15mMarket, loadMarketOrderbook, loadMarketTrades, summarizeOrderbook } from "./kalshi-data.js";
@@ -71,18 +72,137 @@ const $ = id => document.getElementById(id);
 const money = value => value == null || value === "" ? "—" : "$" + Number(value).toLocaleString("en-US", {minimumFractionDigits:2, maximumFractionDigits:2});
 const cents = value => value == null ? "—" : (Number(value) * 100).toFixed(1) + "¢";
 const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let liveSocket = null;
+let activeTicker = null;
+let liveBook = { yes: new Map(), no: new Map() };
+let lastSequence = null;
+let reconnectDelay = 1000;
+let reconnectTimer = null;
+let stopLive = false;
 
 function renderBook(element, levels) {
-  const rows = [...levels].reverse();
+  const rows = [...levels].sort((a, b) => a.price - b.price);
   element.innerHTML = rows.length
-    ? rows.map(level => "<tr><td>" + cents(level.price) + "</td><td>" + level.size.toLocaleString("en-US") + "</td></tr>").join("")
+    ? rows.slice().reverse().map(level => "<tr><td>" + cents(level.price) + "</td><td>" + Number(level.size).toLocaleString("en-US") + "</td></tr>").join("")
     : "<tr><td colspan='2'>No resting bids</td></tr>";
+}
+
+function renderLiveBook() {
+  const yes = [...liveBook.yes.entries()].map(([price, size]) => ({price:Number(price),size}));
+  const no = [...liveBook.no.entries()].map(([price, size]) => ({price:Number(price),size}));
+  renderBook($("yes-book"), yes);
+  renderBook($("no-book"), no);
+  const yesBid = yes.length ? Math.max(...yes.map(x => x.price)) : null;
+  const noBid = no.length ? Math.max(...no.map(x => x.price)) : null;
+  $("yes-quote").textContent = cents(yesBid) + " / " + cents(noBid == null ? null : 1 - noBid);
+  $("no-quote").textContent = cents(noBid) + " / " + cents(yesBid == null ? null : 1 - yesBid);
+}
+
+function replaceBook(message) {
+  liveBook.yes.clear();
+  liveBook.no.clear();
+  for (const [price, size] of (message.yes_dollars_fp || message.yes_dollars || [])) {
+    const quantity = Number(size);
+    if (quantity > 0) liveBook.yes.set(String(price), quantity);
+  }
+  for (const [price, size] of (message.no_dollars_fp || message.no_dollars || [])) {
+    const quantity = Number(size);
+    if (quantity > 0) liveBook.no.set(String(price), quantity);
+  }
+  renderLiveBook();
+}
+
+function applyDelta(message) {
+  const side = String(message.side || "").toLowerCase();
+  const levels = side === "yes" ? liveBook.yes : side === "no" ? liveBook.no : null;
+  if (!levels) return;
+  const price = String(message.price_dollars);
+  const next = (levels.get(price) || 0) + Number(message.delta_fp || 0);
+  if (next <= 0.000001) levels.delete(price);
+  else levels.set(price, next);
+  renderLiveBook();
+}
+
+function connectKalshiLive(ticker) {
+  stopLive = false;
+  activeTicker = ticker;
+  lastSequence = null;
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  if (liveSocket) {
+    try { liveSocket.close(); } catch {}
+  }
+  const url = "wss://kalshi-analyzer.anthonysmiller1974.workers.dev/ws/kalshi?ticker=" + encodeURIComponent(ticker);
+  $("orderbook-live-status").textContent = "Connecting to Kalshi's authenticated live order-book stream…";
+  const socket = new WebSocket(url);
+  liveSocket = socket;
+
+  socket.addEventListener("open", () => {
+    if (socket !== liveSocket) return;
+    reconnectDelay = 1000;
+    socket.send(JSON.stringify({
+      id: 1,
+      cmd: "subscribe",
+      params: { channels: ["orderbook_delta"], market_tickers: [ticker] }
+    }));
+    $("orderbook-live-status").textContent = "Connected. Waiting for Kalshi's initial full-book snapshot…";
+  });
+
+  socket.addEventListener("message", event => {
+    if (socket !== liveSocket) return;
+    let packet;
+    try { packet = JSON.parse(event.data); } catch { return; }
+    if (packet.type === "error" || packet.error) {
+      $("orderbook-live-status").textContent = "Kalshi stream reported: " + JSON.stringify(packet.msg || packet.error || packet).slice(0, 220);
+      return;
+    }
+    if (packet.type === "orderbook_snapshot" && packet.msg) {
+      replaceBook(packet.msg);
+      lastSequence = Number.isFinite(Number(packet.seq)) ? Number(packet.seq) : null;
+      $("orderbook-live-status").textContent = "LIVE — full order book synchronized. Exchange clock " + (packet.msg.clock ?? "—") + ".";
+      return;
+    }
+    if (packet.type === "orderbook_delta" && packet.msg) {
+      const sequence = Number(packet.seq);
+      if (lastSequence !== null && Number.isFinite(sequence) && sequence !== lastSequence + 1) {
+        $("orderbook-live-status").textContent = "Sequence gap detected. Reconnecting to rebuild a clean book…";
+        socket.close();
+        return;
+      }
+      if (Number.isFinite(sequence)) lastSequence = sequence;
+      applyDelta(packet.msg);
+      $("orderbook-live-status").textContent = "LIVE — last order-book change " +
+        (packet.msg.ts || (packet.msg.ts_ms ? new Date(packet.msg.ts_ms).toLocaleTimeString() : "just now")) +
+        " · exchange clock " + (packet.msg.clock ?? "—") + ".";
+      return;
+    }
+    if (packet.type === "subscribed") {
+      $("orderbook-live-status").textContent = "Subscription accepted. Waiting for full order-book snapshot…";
+    }
+  });
+
+  socket.addEventListener("close", () => {
+    if (socket !== liveSocket || stopLive) return;
+    $("orderbook-live-status").textContent = "Live stream disconnected. Reconnecting…";
+    const delay = reconnectDelay;
+    reconnectDelay = Math.min(reconnectDelay * 2, 15000);
+    reconnectTimer = setTimeout(() => {
+      if (!stopLive && activeTicker === ticker) connectKalshiLive(ticker);
+    }, delay);
+  });
+
+  socket.addEventListener("error", () => {
+    if (socket === liveSocket) $("orderbook-live-status").textContent = "Live stream connection error; checking whether it can reconnect…";
+  });
 }
 
 $("load-kalshi").addEventListener("click", async () => {
   const button = $("load-kalshi");
   button.disabled = true;
+  stopLive = true;
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  if (liveSocket) { try { liveSocket.close(); } catch {} }
   $("connection-status").textContent = "Requesting current BTC 15-minute market from Kalshi…";
+  $("orderbook-live-status").textContent = "Loading initial snapshot before starting live updates…";
   try {
     const market = await loadCurrentBtc15mMarket();
     const [bookResponse, tradeResponse] = await Promise.all([
@@ -91,7 +211,7 @@ $("load-kalshi").addEventListener("click", async () => {
     ]);
     const book = summarizeOrderbook(bookResponse);
     $("market-ticker").textContent = market.ticker;
-    $("target").textContent = market.floor_strike == null ? "Not supplied" : money(market.floor_strike);
+    $("target").textContent = (market.floor_strike_dollars ?? market.floor_strike) == null ? "Not supplied" : money(market.floor_strike_dollars ?? market.floor_strike);
     const seconds = Math.max(0, Math.floor((Date.parse(market.close_time) - Date.now()) / 1000));
     $("remaining").textContent = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
     $("yes-quote").textContent = cents(book.yesBid) + " / " + cents(book.yesAsk);
@@ -103,12 +223,16 @@ $("load-kalshi").addEventListener("click", async () => {
     $("trades").innerHTML = trades.length
       ? trades.slice(0, 50).map(t => {
           const time = t.created_time ? new Date(t.created_time).toLocaleTimeString() : "—";
-          return "<tr><td>" + esc(time) + "</td><td>" + esc(t.taker_outcome_side || t.taker_side || "—") + "</td><td>" + cents(t.yes_price_dollars) + "</td><td>" + esc(t.count_fp) + "</td><td>" + (t.is_block_trade ? "Yes" : "No") + "</td></tr>";
+          const price = t.yes_price_dollars ?? (t.yes_price == null ? null : Number(t.yes_price) / 100);
+          const count = t.count_fp ?? t.count ?? "—";
+          return "<tr><td>" + esc(time) + "</td><td>" + esc(t.taker_outcome_side || t.taker_side || "—") + "</td><td>" + cents(price) + "</td><td>" + esc(count) + "</td><td>" + (t.is_block_trade ? "Yes" : "No") + "</td></tr>";
         }).join("")
       : "<tr><td colspan='5'>No recent trades returned</td></tr>";
-    $("connection-status").textContent = "Kalshi public REST request succeeded. Snapshot loaded at " + new Date().toLocaleTimeString() + ". This is a snapshot, not a continuous live stream.";
+    $("connection-status").textContent = "Kalshi market, REST snapshot, and recent-trades request loaded at " + new Date().toLocaleTimeString() + ". Starting live order-book stream.";
+    connectKalshiLive(market.ticker);
   } catch (error) {
     $("connection-status").textContent = "Connection test failed: " + error.message;
+    $("orderbook-live-status").textContent = "Live order-book stream not started because the initial market request failed.";
   } finally {
     button.disabled = false;
   }

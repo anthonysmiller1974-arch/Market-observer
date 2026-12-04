@@ -1,12 +1,23 @@
-const API_BASE = "https://external-api.kalshi.com/trade-api/v2";
+const API_BASES = [
+  "https://external-api.kalshi.com/trade-api/v2",
+  "https://api.elections.kalshi.com/trade-api/v2"
+];
 
 async function getJson(path) {
-  const response = await fetch(API_BASE + path, {
-    headers: { Accept: "application/json" },
-    cache: "no-store"
-  });
-  if (!response.ok) throw new Error("Kalshi API returned HTTP " + response.status);
-  return response.json();
+  let lastError;
+  for (const base of API_BASES) {
+    try {
+      const response = await fetch(base + path, {
+        headers: { Accept: "application/json" },
+        cache: "no-store"
+      });
+      if (!response.ok) throw new Error("Kalshi API returned HTTP " + response.status);
+      return await response.json();
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw new Error("Both Kalshi public API addresses failed from this browser. This may be a cross-origin browser restriction. Details: " + (lastError?.message || "request failed"));
 }
 
 export async function loadCurrentBtc15mMarket() {

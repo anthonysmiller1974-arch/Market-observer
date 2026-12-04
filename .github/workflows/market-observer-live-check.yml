@@ -12,9 +12,9 @@ permissions:
 jobs:
   kalshi-websocket:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 3
     steps:
-      - name: Connect to current BTC 15-minute market and verify live order book
+      - name: Connect to current BTC 15-minute market and observe live order book continuously
         env:
           WORKER: https://kalshi-analyzer.anthonysmiller1974.workers.dev
         run: |
@@ -37,18 +37,28 @@ jobs:
           let deltas = 0;
           let subscribed = false;
           let finished = false;
+          const observationSeconds = 60;
+          const startedAt = Date.now();
 
           const finish = (ok, reason) => {
             if (finished) return;
             finished = true;
-            console.log("RESULT:", JSON.stringify({ ok, reason, ticker: market.ticker, subscribed, snapshot, deltas }));
+            clearTimeout(timer);
+            console.log("RESULT:", JSON.stringify({
+              ok, reason, ticker: market.ticker, subscribed, snapshot, deltas,
+              observedSeconds: Math.round((Date.now() - startedAt) / 1000)
+            }));
             try { ws.close(); } catch {}
             if (!ok) process.exitCode = 1;
           };
 
-          const timer = setTimeout(() => finish(snapshot, snapshot
-            ? "Snapshot received; no delta arrived during the observation window"
-            : "Timed out before receiving an order-book snapshot"), 25000);
+          const timer = setTimeout(() => {
+            const stayedOpen = ws.readyState === WebSocket.OPEN;
+            const ok = stayedOpen && subscribed && snapshot && deltas > 0;
+            finish(ok, ok
+              ? "WebSocket stayed connected for the full observation window after receiving a snapshot and live delta"
+              : "Continuous observation failed: connection, subscription, snapshot, or live delta requirement was not met");
+          }, observationSeconds * 1000);
 
           ws.addEventListener("open", () => {
             console.log("Worker WebSocket handshake succeeded");
@@ -65,11 +75,13 @@ jobs:
             catch { console.log("Non-JSON WebSocket message received"); return; }
             console.log("Kalshi message:", packet.type || "unknown", "seq:", packet.seq ?? "—");
             if (packet.type === "error" || packet.error) {
-              clearTimeout(timer);
               finish(false, JSON.stringify(packet.msg || packet.error || packet));
               return;
             }
-            if (packet.type === "subscribed") subscribed = true;
+            if (packet.type === "subscribed") {
+              subscribed = true;
+              console.log("Subscription confirmed; continuous observation started");
+            }
             if (packet.type === "orderbook_snapshot") {
               snapshot = true;
               const msg = packet.msg || {};
@@ -78,23 +90,18 @@ jobs:
                 no: (msg.no_dollars_fp || msg.no_dollars || []).length,
                 exchangeClock: msg.clock
               });
-              if (deltas >= 1) { clearTimeout(timer); finish(true, "Snapshot and at least one live delta received"); }
             }
             if (packet.type === "orderbook_delta") {
               deltas++;
-              if (snapshot) { clearTimeout(timer); finish(true, "Snapshot and live delta received"); }
+              console.log("Live delta count:", deltas);
             }
           });
 
           ws.addEventListener("error", () => {
-            clearTimeout(timer);
-            finish(false, "Browser-compatible WebSocket client reported a connection error");
+            finish(false, "WebSocket client reported a connection error");
           });
           ws.addEventListener("close", event => {
             console.log("WebSocket closed:", event.code, event.reason);
-            if (!finished) {
-              clearTimeout(timer);
-              finish(false, "Connection closed before a verified snapshot");
-            }
+            if (!finished) finish(false, "Connection closed before the 60-second observation window ended");
           });
           NODE

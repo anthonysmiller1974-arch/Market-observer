@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Connect to current BTC 15-minute market and observe live order book continuously
+      - name: Measure a quiet 60-second Kalshi order book stream
         env:
           WORKER: https://kalshi-analyzer.anthonysmiller1974.workers.dev
         run: |
@@ -33,31 +33,46 @@ jobs:
 
           const url = base.replace(/^https:/, "wss:") + "/ws/kalshi?ticker=" + encodeURIComponent(market.ticker);
           const ws = new WebSocket(url);
-          let snapshot = false;
-          let deltas = 0;
-          let subscribed = false;
-          let finished = false;
           const observationSeconds = 60;
           const startedAt = Date.now();
+          let subscribed = false;
+          let snapshot = false;
+          let deltas = 0;
+          let firstDeltaAt = null;
+          let lastDeltaAt = null;
+          let lastSeq = null;
+          let sequenceGaps = 0;
+          let socketError = false;
+          let finished = false;
 
-          const finish = (ok, reason) => {
+          const finish = (reason) => {
             if (finished) return;
             finished = true;
             clearTimeout(timer);
-            console.log("RESULT:", JSON.stringify({
-              ok, reason, ticker: market.ticker, subscribed, snapshot, deltas,
-              observedSeconds: Math.round((Date.now() - startedAt) / 1000)
+            console.log("STREAM RESULT:", JSON.stringify({
+              ok: reason === "completed_60_seconds",
+              reason,
+              ticker: market.ticker,
+              subscribed,
+              snapshot,
+              deltas,
+              sequenceGaps,
+              firstDeltaAt,
+              lastDeltaAt,
+              socketError,
+              observedSeconds: Number(((Date.now() - startedAt) / 1000).toFixed(2)),
+              readyState: ws.readyState
             }));
             try { ws.close(); } catch {}
-            if (!ok) process.exitCode = 1;
+            if (reason !== "completed_60_seconds") process.exitCode = 1;
           };
 
           const timer = setTimeout(() => {
-            const stayedOpen = ws.readyState === WebSocket.OPEN;
-            const ok = stayedOpen && subscribed && snapshot && deltas > 0;
-            finish(ok, ok
-              ? "WebSocket stayed connected for the full observation window after receiving a snapshot and live delta"
-              : "Continuous observation failed: connection, subscription, snapshot, or live delta requirement was not met");
+            if (ws.readyState === WebSocket.OPEN && subscribed && snapshot && deltas > 0 && !socketError) {
+              finish("completed_60_seconds");
+            } else {
+              finish("60_second_window_finished_but_connection_or_data_requirements_failed");
+            }
           }, observationSeconds * 1000);
 
           ws.addEventListener("open", () => {
@@ -72,36 +87,42 @@ jobs:
           ws.addEventListener("message", event => {
             let packet;
             try { packet = JSON.parse(event.data); }
-            catch { console.log("Non-JSON WebSocket message received"); return; }
-            console.log("Kalshi message:", packet.type || "unknown", "seq:", packet.seq ?? "—");
+            catch { return; }
             if (packet.type === "error" || packet.error) {
-              finish(false, JSON.stringify(packet.msg || packet.error || packet));
+              console.log("Kalshi protocol error:", JSON.stringify(packet.msg || packet.error || packet).slice(0, 500));
+              finish("kalshi_protocol_error");
               return;
             }
-            if (packet.type === "subscribed") {
-              subscribed = true;
-              console.log("Subscription confirmed; continuous observation started");
-            }
+            if (packet.type === "subscribed") subscribed = true;
             if (packet.type === "orderbook_snapshot") {
               snapshot = true;
               const msg = packet.msg || {};
-              console.log("Snapshot levels:", {
-                yes: (msg.yes_dollars_fp || msg.yes_dollars || []).length,
-                no: (msg.no_dollars_fp || msg.no_dollars || []).length,
+              console.log("Snapshot received:", JSON.stringify({
+                yesLevels: (msg.yes_dollars_fp || msg.yes_dollars || []).length,
+                noLevels: (msg.no_dollars_fp || msg.no_dollars || []).length,
                 exchangeClock: msg.clock
-              });
+              }));
             }
             if (packet.type === "orderbook_delta") {
+              const receivedAt = new Date().toISOString();
               deltas++;
-              console.log("Live delta count:", deltas);
+              if (firstDeltaAt === null) firstDeltaAt = receivedAt;
+              lastDeltaAt = receivedAt;
+              if (Number.isInteger(packet.seq)) {
+                if (lastSeq !== null && packet.seq !== lastSeq + 1) sequenceGaps++;
+                lastSeq = packet.seq;
+              }
+              if (deltas % 5000 === 0) console.log("Delta count:", deltas, "latest sequence:", lastSeq);
             }
           });
 
           ws.addEventListener("error", () => {
-            finish(false, "WebSocket client reported a connection error");
+            socketError = true;
+            console.log("WebSocket error event observed; waiting for close details");
           });
+
           ws.addEventListener("close", event => {
-            console.log("WebSocket closed:", event.code, event.reason);
-            if (!finished) finish(false, "Connection closed before the 60-second observation window ended");
+            console.log("WebSocket close event:", JSON.stringify({ code: event.code, reason: event.reason, wasClean: event.wasClean }));
+            if (!finished) finish("connection_closed_before_60_seconds");
           });
           NODE

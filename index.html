@@ -347,14 +347,14 @@ function updateKalshiComparison(receivedAt=new Date().toISOString()) {
   $("kalshi-midpoint-status").textContent="Calculated from live bids · "+stamp;
   recordEvent({event_type:"kalshi_quote",sequence:lastSequence??"",yes_bid_dollars:bid??"",no_bid_dollars:noBid??"",yes_midpoint_dollars:midpoint??""});
 }
-function updateKalshiLastTrade(rawPrice,receivedAt=new Date().toISOString(),exchangeTime="") {
+function updateKalshiLastTrade(rawPrice,receivedAt=new Date().toISOString(),exchangeTime="",sourceLabel="Live ticker") {
   const price=Number(rawPrice);
   if(!Number.isFinite(price)||price<=0||price>=1)return;
   $("kalshi-last-price-graph").textContent=cents(price);
   $("last-price").textContent=cents(price);
-  $("kalshi-last-status").textContent="Live ticker · "+new Date(receivedAt).toLocaleTimeString();
+  $("kalshi-last-status").textContent=sourceLabel+" · "+new Date(receivedAt).toLocaleTimeString();
   addChartPoint("kalshiLastTrade",price,receivedAt);
-  recordEvent({event_type:"kalshi_last_trade",source:"Kalshi",price_dollars:price,exchange_timestamp:exchangeTime});
+  recordEvent({event_type:"kalshi_last_trade",source:sourceLabel,price_dollars:price,exchange_timestamp:exchangeTime});
 }
 async function pollBrti() {
   if(brtiPollBusy)return;
@@ -578,8 +578,8 @@ $("load-kalshi").addEventListener("click", async () => {
     $("yes-quote").textContent = cents(book.yesBid) + " / " + cents(book.yesAsk);
     $("no-quote").textContent = cents(book.noBid) + " / " + cents(book.noAsk);
     $("last-price").textContent = cents(market.last_price_dollars);
-    if(market.last_price_dollars!=null) updateKalshiLastTrade(market.last_price_dollars);
-    else if(market.last_price!=null) updateKalshiLastTrade(Number(market.last_price)/100);
+    if(market.last_price_dollars!=null) updateKalshiLastTrade(market.last_price_dollars,new Date().toISOString(),"","REST snapshot");
+    else if(market.last_price!=null) updateKalshiLastTrade(Number(market.last_price)/100,new Date().toISOString(),"","REST snapshot");
     renderCombinedBook(book.yes,book.no);
     const trades = tradeResponse.trades || [];
     $("trades").innerHTML = trades.length

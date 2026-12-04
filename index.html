@@ -108,7 +108,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right
 <canvas id="comparison-chart" height="300" style="display:block;width:100%;height:300px;background:#111a25;border-radius:8px;margin-top:12px"></canvas>
 <p class="muted">A visual timing comparison is an initial research tool, not proof that one source leads another. We'll need synchronized recordings and repeated tests.</p>
 </section>
-<p class="muted">Research and market observation only. No trade execution or betting instructions. The order book uses a live WebSocket stream after the initial snapshot. This page does not yet save a permanent history or connect external exchange feeds.</p>
+<p class="muted">Research and market observation only. No trade execution or betting instructions. The order book uses a live WebSocket stream after the initial snapshot. Coinbase and Kraken use separate live WebSocket feeds. Kalshi BRTI is not connected yet. Recordings remain in this browser session until downloaded.</p>
 
 <script type="module">
 import { loadCurrentBtc15mMarket, loadMarketOrderbook, loadMarketTrades, summarizeOrderbook } from "./kalshi-data.js";

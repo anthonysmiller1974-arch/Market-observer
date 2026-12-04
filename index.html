@@ -58,7 +58,18 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right
 </section>
 
 <section class="panel">
-  <h2>Recent executed trades</h2>
+  <section class="panel">
+  <h2>Order-book recorder</h2>
+  <p class="muted">Records Kalshi WebSocket snapshots and changes in this browser session. Keep this page open while collecting data, then download the CSV.</p>
+  <div class="stats">
+    <div><div class="muted">Recording status</div><div class="value" id="recorder-status">Not recording</div></div>
+    <div><div class="muted">Events saved</div><div class="value" id="recorder-count">0</div></div>
+    <div><div class="muted">Current sequence</div><div class="value" id="recorder-sequence">—</div></div>
+  </div>
+  <p><button id="start-recording" type="button">Start recording</button> <button id="stop-download" type="button" disabled>Stop and download CSV</button></p>
+</section>
+
+<h2>Recent executed trades</h2>
   <div class="table-wrap"><table><thead><tr><th>Time</th><th>Side</th><th>Price</th><th>Contracts</th><th>Block?</th></tr></thead><tbody id="trades"><tr><td colspan="5">Waiting for data</td></tr></tbody></table></div>
 </section>
 
@@ -79,6 +90,52 @@ let lastSequence = null;
 let reconnectDelay = 1000;
 let reconnectTimer = null;
 let stopLive = false;
+let recording = false;
+let recordedEvents = [];
+
+function recordEvent(row) {
+  if (!recording) return;
+  recordedEvents.push({local_receive_time:new Date().toISOString(),market_ticker:activeTicker || "",...row});
+  $("recorder-count").textContent = String(recordedEvents.length);
+  $("recorder-sequence").textContent = row.sequence ?? "—";
+}
+function csvCell(value) {
+  return '"' + String(value == null ? "" : value).replace(/"/g, '""') + '"';
+}
+function downloadRecording() {
+  if (!recordedEvents.length) {
+    $("recorder-status").textContent = "No events recorded";
+    return;
+  }
+  const columns = ["local_receive_time","market_ticker","event_type","sequence","exchange_clock","exchange_timestamp","side","price_dollars","delta_contracts","resulting_level_size","snapshot_level_size"];
+  const lines = [columns.join(",")];
+  for (const event of recordedEvents) lines.push(columns.map(key => csvCell(event[key])).join(","));
+  const blob = new Blob([lines.join("\r\n")], {type:"text/csv;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "kalshi-orderbook-" + (activeTicker || "recording") + "-" + new Date().toISOString().replace(/[:.]/g,"-") + ".csv";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+$("start-recording").addEventListener("click", () => {
+  recordedEvents = [];
+  recording = true;
+  $("recorder-status").textContent = "Recording";
+  $("recorder-count").textContent = "0";
+  $("recorder-sequence").textContent = "—";
+  $("start-recording").disabled = true;
+  $("stop-download").disabled = false;
+});
+$("stop-download").addEventListener("click", () => {
+  recording = false;
+  $("recorder-status").textContent = "Stopped — CSV downloaded";
+  $("start-recording").disabled = false;
+  $("stop-download").disabled = true;
+  downloadRecording();
+});
 
 function renderBook(element, levels) {
   const rows = [...levels].sort((a, b) => a.price - b.price);
@@ -158,6 +215,12 @@ function connectKalshiLive(ticker) {
     if (packet.type === "orderbook_snapshot" && packet.msg) {
       replaceBook(packet.msg);
       lastSequence = Number.isFinite(Number(packet.seq)) ? Number(packet.seq) : null;
+      for (const [price, size] of (packet.msg.yes_dollars_fp || packet.msg.yes_dollars || [])) {
+        recordEvent({event_type:"snapshot_level",sequence:lastSequence,exchange_clock:packet.msg.clock ?? "",exchange_timestamp:packet.msg.ts ?? packet.msg.ts_ms ?? "",side:"yes",price_dollars:price,snapshot_level_size:size});
+      }
+      for (const [price, size] of (packet.msg.no_dollars_fp || packet.msg.no_dollars || [])) {
+        recordEvent({event_type:"snapshot_level",sequence:lastSequence,exchange_clock:packet.msg.clock ?? "",exchange_timestamp:packet.msg.ts ?? packet.msg.ts_ms ?? "",side:"no",price_dollars:price,snapshot_level_size:size});
+      }
       $("orderbook-live-status").textContent = "LIVE — full order book synchronized. Exchange clock " + (packet.msg.clock ?? "—") + ".";
       return;
     }
@@ -170,6 +233,10 @@ function connectKalshiLive(ticker) {
       }
       if (Number.isFinite(sequence)) lastSequence = sequence;
       applyDelta(packet.msg);
+      const deltaSide = String(packet.msg.side || "").toLowerCase();
+      const deltaPrice = String(packet.msg.price_dollars ?? "");
+      const deltaLevels = deltaSide === "yes" ? liveBook.yes : deltaSide === "no" ? liveBook.no : null;
+      recordEvent({event_type:"orderbook_delta",sequence:Number.isFinite(sequence) ? sequence : "",exchange_clock:packet.msg.clock ?? "",exchange_timestamp:packet.msg.ts ?? packet.msg.ts_ms ?? "",side:deltaSide,price_dollars:deltaPrice,delta_contracts:packet.msg.delta_fp ?? packet.msg.delta ?? "",resulting_level_size:deltaLevels ? (deltaLevels.get(deltaPrice) ?? 0) : ""});
       $("orderbook-live-status").textContent = "LIVE — last order-book change " +
         (packet.msg.ts || (packet.msg.ts_ms ? new Date(packet.msg.ts_ms).toLocaleTimeString() : "just now")) +
         " · exchange clock " + (packet.msg.clock ?? "—") + ".";

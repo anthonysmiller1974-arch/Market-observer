@@ -44,8 +44,8 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right
 </section>
 
 <section class="prices">
-  <div class="panel"><h2>Kalshi BRTI reference price</h2><div class="price" id="kalshi-price">—</div><p class="muted">NOT CONNECTED YET — the BRTI reference feed is not part of the live page yet.</p></div>
-  <div class="panel"><h2>External BTC reference</h2><div class="price" id="external-price">—</div><p class="muted">Coinbase and Kraken update separately below. This summary field is not wired up yet.</p></div>
+  <div class="panel"><h2>Kalshi BRTI reference price</h2><div class="price" id="kalshi-price">—</div><p class="muted" id="kalshi-brti-status">Waiting for the authenticated Kalshi BRTI feed…</p></div>
+  <div class="panel"><h2>External BTC reference</h2><div class="price" id="external-price">—</div><p class="muted">Live Coinbase and Kraken prices are shown in the comparison panel below.</p></div>
 </section>
 
 <section class="panel">
@@ -373,11 +373,17 @@ async function pollBrti() {
       const price=Number(latest.value);
       $("brti-price").textContent=money(price);
       $("kalshi-price").textContent=money(price);
-      $("brti-status").textContent="Kalshi BRTI · sample "+new Date(sampleTime).toLocaleTimeString()+" · received "+new Date(receivedAt).toLocaleTimeString();
+      const statusText="Kalshi BRTI · sample "+new Date(sampleTime).toLocaleTimeString()+" · received "+new Date(receivedAt).toLocaleTimeString();
+      $("brti-status").textContent=statusText;
+      $("kalshi-brti-status").textContent=statusText;
       addChartPoint("BRTI",price,receivedAt);
       recordEvent({event_type:"reference_price",source:"Kalshi BRTI",reference_price_usd:price,exchange_timestamp:new Date(sampleTime).toISOString()});
     }
-  } catch(error) { $("brti-status").textContent="Unavailable · "+String(error.message||error).slice(0,90); }
+  } catch(error) {
+    const statusText="Unavailable · "+String(error.message||error).slice(0,90);
+    $("brti-status").textContent=statusText;
+    $("kalshi-brti-status").textContent=statusText;
+  }
   finally { brtiPollBusy=false; }
 }
 function startBrtiFeed(){

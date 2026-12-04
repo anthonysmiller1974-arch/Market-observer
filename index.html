@@ -121,13 +121,19 @@ function downloadRecording() {
   URL.revokeObjectURL(url);
 }
 $("start-recording").addEventListener("click", () => {
+  if (!activeTicker || !lastSequence) {
+    $("recorder-status").textContent = "Load a live market first";
+    return;
+  }
   recordedEvents = [];
   recording = true;
   $("recorder-status").textContent = "Recording";
   $("recorder-count").textContent = "0";
-  $("recorder-sequence").textContent = "—";
+  $("recorder-sequence").textContent = String(lastSequence);
   $("start-recording").disabled = true;
   $("stop-download").disabled = false;
+  for (const [price, size] of liveBook.yes) recordEvent({event_type:"recording_start_snapshot",sequence:lastSequence,side:"yes",price_dollars:price,snapshot_level_size:size});
+  for (const [price, size] of liveBook.no) recordEvent({event_type:"recording_start_snapshot",sequence:lastSequence,side:"no",price_dollars:price,snapshot_level_size:size});
 });
 $("stop-download").addEventListener("click", () => {
   recording = false;

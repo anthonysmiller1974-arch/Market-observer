@@ -310,10 +310,16 @@ function drawComparisonChart() {
   const cutoff=Date.now()-300000;
   const series=defs.map(d=>({...d,data:comparisonSeries[d.key].filter(p=>p.time>=cutoff)}));
   const allTimes=series.flatMap(d=>d.data.map(p=>p.time));
-  const left=54,right=width-12,top=42,bottom=height-34;
+  const left=54,right=width-12,top=58,bottom=height-34;
   ctx.font="11px Arial";ctx.fillStyle="#dce6f2";
-  let legendX=left;
-  for(const d of defs){ctx.fillStyle=d.color;ctx.fillRect(legendX,13,10,10);ctx.fillStyle="#dce6f2";ctx.fillText(d.label,legendX+15,22);legendX+=Math.min(160,ctx.measureText(d.label).width+34);}
+  let legendX=left,legendY=22;
+  for(const d of defs){
+    const itemWidth=ctx.measureText(d.label).width+34;
+    if(legendX+itemWidth>right&&legendX>left){legendX=left;legendY+=17;}
+    ctx.fillStyle=d.color;ctx.fillRect(legendX,legendY-9,10,10);
+    ctx.fillStyle="#dce6f2";ctx.fillText(d.label,legendX+15,legendY);
+    legendX+=itemWidth;
+  }
   if(!allTimes.length){ctx.fillStyle="#aab7c7";ctx.fillText("Waiting for live samples…",left,top+28);return;}
   const start=Math.min(...allTimes),end=Math.max(...allTimes),spanT=Math.max(1,end-start);
   const plotted=series.map(d=>{const base=d.data[0]?.price;return {...d,points:base?d.data.map(p=>({t:p.time,v:(p.price/base-1)*100})):[]};});

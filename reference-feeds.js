@@ -32,7 +32,7 @@ const feeds = [
   }
 ];
 
-export function connectReferenceFeeds({ onPrice, onStatus }) {
+export function connectReferenceFeeds({ onPrice, onStatus, onRawMessage }) {
   const sockets = [];
   let stopped = false;
 
@@ -53,10 +53,12 @@ export function connectReferenceFeeds({ onPrice, onStatus }) {
           onStatus(feed.name, "Connected — waiting for price");
         });
         socket.addEventListener("message", event => {
+          const receivedAt = new Date().toISOString();
+          if (onRawMessage) onRawMessage({ source: feed.name, rawMessage: event.data, receivedAt });
           let message;
           try { message = JSON.parse(event.data); } catch { return; }
           const tick = feed.parse(message);
-          if (tick) onPrice({ ...tick, receivedAt: new Date().toISOString() });
+          if (tick) onPrice({ ...tick, receivedAt });
           if (message.type === "error" || message.error) {
             onStatus(feed.name, "Feed error: " + String(message.message || message.error).slice(0, 100));
           }

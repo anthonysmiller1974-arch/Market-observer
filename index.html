@@ -408,7 +408,7 @@ async function pollBrti() {
       $("brti-status").textContent=statusText;
       $("kalshi-brti-status").textContent=statusText;
       addChartPoint("BRTI",price,receivedAt);
-      recordEvent({event_type:"reference_price",source:"Kalshi BRTI",reference_price_usd:price,exchange_timestamp:new Date(sampleTime).toISOString()});
+      recordEvent({event_type:"reference_price",source:"Kalshi BRTI",reference_price_usd:price,exchange_timestamp:new Date(sampleTime).toISOString(),raw_message:JSON.stringify(data)});
     }
   } catch(error) {
     const statusText="Unavailable · "+String(error.message||error).slice(0,90);

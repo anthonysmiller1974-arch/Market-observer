@@ -94,7 +94,7 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right
 
 <section class="panel">
 <h2>Synchronized market comparison</h2>
-<p class="muted">Live updates plotted against receive time. Start with the last minute for a closer look; tap or drag across the graph to inspect nearby readings.</p>
+<p class="muted">Live updates plotted against receive time. Start with the last 10 seconds for close inspection; tap or drag to compare the exact timing of nearby updates.</p>
 <div class="quote-strip">
 <div><div class="muted">Kalshi displayed price (last trade)</div><div class="value" id="kalshi-last-price-graph">—</div><div class="muted" id="kalshi-last-status">Waiting for ticker</div></div>
 <div><div class="muted">Best YES bid</div><div class="value" id="graph-yes-bid">—</div><div class="muted" id="graph-yes-bid-status">Waiting for live book</div></div>
@@ -105,9 +105,9 @@ table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{text-align:right
 <div><div class="muted">Coinbase BTC/USD</div><div class="value" id="coinbase-price">—</div><div class="muted" id="coinbase-status">Not connected</div></div>
 <div><div class="muted">Kraken BTC/USD</div><div class="value" id="kraken-price">—</div><div class="muted" id="kraken-status">Not connected</div></div>
 <div><div class="muted">Kalshi BRTI reference</div><div class="value" id="brti-price">—</div><div class="muted" id="brti-status">Not connected</div></div>
-<div><div class="muted">Graph window</div><div class="value" id="graph-window-label">1 minute</div><div class="muted">Shared time and percentage scale</div></div>
+<div><div class="muted">Graph window</div><div class="value" id="graph-window-label">10 seconds</div><div class="muted">Shared time and percentage scale</div></div>
 </div>
-<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" class="chart-window" data-window="60000">1 minute</button><button type="button" class="chart-window" data-window="300000">5 minutes</button><button type="button" class="chart-window" data-window="900000">15 minutes</button></div><canvas id="comparison-chart" height="380" style="display:block;width:100%;height:380px;background:#111a25;border-radius:8px;margin-top:12px;touch-action:pan-y"></canvas><p id="chart-inspection" class="muted" aria-live="polite">Tap or drag across the graph to inspect the closest readings from each source.</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button type="button" class="chart-window" data-window="10000">10 seconds</button><button type="button" class="chart-window" data-window="30000">30 seconds</button><button type="button" class="chart-window" data-window="60000">1 minute</button><button type="button" class="chart-window" data-window="300000">5 minutes</button><button type="button" class="chart-window" data-window="900000">15 minutes</button></div><canvas id="comparison-chart" height="380" style="display:block;width:100%;height:380px;background:#111a25;border-radius:8px;margin-top:12px;touch-action:pan-y"></canvas><p id="chart-inspection" class="muted" aria-live="polite">Tap or drag across the graph to inspect the closest readings from each source.</p>
 <p class="muted">A visual timing comparison is an initial research tool, not proof that one source leads another. We'll need synchronized recordings and repeated tests.</p>
 </section>
 <p class="muted">Research and market observation only. No trade execution or betting instructions. The order book uses a live WebSocket stream after the initial snapshot. Coinbase and Kraken use separate live WebSocket feeds. Kalshi BRTI is polled from Kalshi's authenticated reference endpoint. Recordings remain in this browser session until downloaded.</p>
@@ -131,15 +131,16 @@ let stopLive = false;
 let recording = false;
 let recordedEvents = [];
 let referenceFeedStop = null;
-const comparisonSeries = { kalshiLastTrade: [], Coinbase: [], Kraken: [], BRTI: [] };
+const comparisonSeries = { kalshiLastTrade: [], kalshiMidpoint: [], Coinbase: [], Kraken: [], BRTI: [] };
 let brtiPollTimer = null;
 let brtiPollBusy = false;
 let lastBrtiSampleTime = null;
-const MAX_CHART_POINTS = 1800;
+const MAX_CHART_POINTS = 12000;
 
 function recordEvent(row) {
   if (!recording) return;
-  recordedEvents.push({local_receive_time:new Date().toISOString(),market_ticker:activeTicker || "",...row});
+  const receiveEpochMs=performance.timeOrigin+performance.now();
+  recordedEvents.push({local_receive_time:new Date(receiveEpochMs).toISOString(),local_receive_epoch_ms:receiveEpochMs.toFixed(3),local_monotonic_ms:performance.now().toFixed(3),market_ticker:activeTicker || "",...row});
   $("recorder-count").textContent = String(recordedEvents.length);
   $("recorder-sequence").textContent = row.sequence ?? "—";
 }
@@ -151,7 +152,7 @@ function downloadRecording() {
     $("recorder-status").textContent = "No events recorded";
     return;
   }
-  const columns = ["local_receive_time","market_ticker","event_type","sequence","exchange_clock","exchange_timestamp","side","price_dollars","delta_contracts","resulting_level_size","snapshot_level_size","source","reference_price_usd","yes_bid_dollars","no_bid_dollars","yes_midpoint_dollars"];
+  const columns = ["local_receive_time","local_receive_epoch_ms","local_monotonic_ms","market_ticker","event_type","sequence","exchange_clock","exchange_timestamp","side","price_dollars","delta_contracts","resulting_level_size","snapshot_level_size","source","reference_price_usd","yes_bid_dollars","no_bid_dollars","yes_midpoint_dollars"];
   const lines = [columns.join(",")];
   for (const event of recordedEvents) lines.push(columns.map(key => csvCell(event[key])).join(","));
   const blob = new Blob([lines.join("\r\n")], {type:"text/csv;charset=utf-8"});
@@ -289,14 +290,15 @@ function renderBook(element, levels) {
 }
 
 
-let chartWindowMs=60000;
+let chartWindowMs=10000;
 let chartCursorTime=null;
 let chartPlotBounds=null;
 const chartDefs=[
   {key:"Coinbase",label:"Coinbase",color:"#65b5ff"},
   {key:"Kraken",label:"Kraken",color:"#f4c56a"},
   {key:"BRTI",label:"Kalshi BRTI",color:"#c39bff"},
-  {key:"kalshiLastTrade",label:"Kalshi YES last trade",color:"#75d69c"}
+  {key:"kalshiLastTrade",label:"Kalshi YES last trade",color:"#75d69c"},
+  {key:"kalshiMidpoint",label:"Kalshi live book midpoint",color:"#ff8f9c"}
 ];
 function addChartPoint(key, price, receivedAt = new Date().toISOString()) {
   if (!Number.isFinite(price) || price <= 0) return;
@@ -313,9 +315,13 @@ function nearestPoint(points,time,maxDistance=15000){
 }
 function updateChartInspection(time,series){
   const output=$("chart-inspection");if(!output)return;
-  const stamp=new Date(time).toLocaleTimeString([],{hour:"numeric",minute:"2-digit",second:"2-digit"});
-  const values=series.map(d=>{const p=nearestPoint(d.data,time,Math.max(10000,chartWindowMs/12));return d.label+": "+(p?"$"+p.price.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}):"no nearby update");});
+  const stamp=new Date(time).toLocaleTimeString([],{hour:"numeric",minute:"2-digit",second:"2-digit",fractionalSecondDigits:3});
+  const values=series.map(d=>{const p=nearestPoint(d.data,time,Math.max(250,chartWindowMs/20));return d.label+": "+(p?"$"+p.price.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}):"no nearby update");});
   output.textContent="Selected "+stamp+" · "+values.join(" · ");
+}
+function formatChartTime(time){
+  const options=chartWindowMs<=10000?{minute:"2-digit",second:"2-digit",fractionalSecondDigits:1}:{minute:"2-digit",second:"2-digit"};
+  return new Date(time).toLocaleTimeString([],options);
 }
 function drawComparisonChart() {
   const canvas=$("comparison-chart"); if(!canvas) return;
@@ -339,9 +345,9 @@ function drawComparisonChart() {
   chartPlotBounds={left,right,top,bottom,start,end};
   ctx.strokeStyle="#344255";ctx.lineWidth=1;ctx.fillStyle="#aab7c7";ctx.textAlign="right";
   for(let i=0;i<=4;i++){const v=min+(max-min)*i/4,yy=y(v);ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(right,yy);ctx.stroke();ctx.fillText(v.toFixed(3)+"%",left-8,yy+4);}
-  ctx.textAlign="center";for(let i=0;i<=6;i++){const t=start+spanT*i/6,xx=x(t);ctx.strokeStyle="#263548";ctx.beginPath();ctx.moveTo(xx,top);ctx.lineTo(xx,bottom);ctx.stroke();ctx.fillStyle="#aab7c7";ctx.fillText(new Date(t).toLocaleTimeString([],{minute:"2-digit",second:"2-digit"}),xx,bottom+19);}
+  ctx.textAlign="center";for(let i=0;i<=6;i++){const t=start+spanT*i/6,xx=x(t);ctx.strokeStyle="#263548";ctx.beginPath();ctx.moveTo(xx,top);ctx.lineTo(xx,bottom);ctx.stroke();ctx.fillStyle="#aab7c7";ctx.fillText(formatChartTime(t),xx,bottom+19);}
   for(const d of plotted){if(d.points.length<2)continue;ctx.strokeStyle=d.color;ctx.lineWidth=2.5;ctx.beginPath();d.points.forEach((p,i)=>{const xx=x(p.t),yy=y(p.v);if(i===0)ctx.moveTo(xx,yy);else ctx.lineTo(xx,yy);});ctx.stroke();}
-  if(chartCursorTime!=null&&chartCursorTime>=start&&chartCursorTime<=end){const xx=x(chartCursorTime);ctx.strokeStyle="#ffffff";ctx.lineWidth=1;ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(xx,top);ctx.lineTo(xx,bottom);ctx.stroke();ctx.setLineDash([]);for(const d of plotted){const p=nearestPoint(d.data,chartCursorTime,Math.max(10000,chartWindowMs/12));if(!p||!d.data[0])continue;const v=(p.price/d.data[0].price-1)*100;ctx.fillStyle=d.color;ctx.beginPath();ctx.arc(x(p.time),y(v),4,0,Math.PI*2);ctx.fill();}updateChartInspection(chartCursorTime,series);}
+  if(chartCursorTime!=null&&chartCursorTime>=start&&chartCursorTime<=end){const xx=x(chartCursorTime);ctx.strokeStyle="#ffffff";ctx.lineWidth=1;ctx.setLineDash([4,4]);ctx.beginPath();ctx.moveTo(xx,top);ctx.lineTo(xx,bottom);ctx.stroke();ctx.setLineDash([]);for(const d of plotted){const p=nearestPoint(d.data,chartCursorTime,Math.max(250,chartWindowMs/20));if(!p||!d.data[0])continue;const v=(p.price/d.data[0].price-1)*100;ctx.fillStyle=d.color;ctx.beginPath();ctx.arc(x(p.time),y(v),4,0,Math.PI*2);ctx.fill();}updateChartInspection(chartCursorTime,series);}
   ctx.fillStyle="#aab7c7";ctx.textAlign="left";ctx.fillText("Percent change from each source's first visible reading · device receive time",left,height-7);
 }
 function selectChartTime(event){
@@ -352,16 +358,17 @@ $("comparison-chart").addEventListener("pointerdown",selectChartTime);
 $("comparison-chart").addEventListener("pointermove",event=>{if(event.buttons||event.pointerType==="touch")selectChartTime(event);});
 document.querySelectorAll(".chart-window").forEach(button=>button.addEventListener("click",()=>{
   chartWindowMs=Number(button.dataset.window);
-  $("graph-window-label").textContent=chartWindowMs===60000?"1 minute":chartWindowMs===300000?"5 minutes":"15 minutes";
+  $("graph-window-label").textContent=chartWindowMs===10000?"10 seconds":chartWindowMs===30000?"30 seconds":chartWindowMs===60000?"1 minute":chartWindowMs===300000?"5 minutes":"15 minutes";
   document.querySelectorAll(".chart-window").forEach(b=>b.style.opacity=b===button?"1":".65");
   chartCursorTime=null;drawComparisonChart();$("chart-inspection").textContent="Showing the last "+$("graph-window-label").textContent+". Tap or drag across the graph to inspect readings.";
 }));
-document.querySelector('.chart-window[data-window="60000"]').style.opacity="1";
-document.querySelectorAll('.chart-window:not([data-window="60000"])').forEach(b=>b.style.opacity=".65");
+document.querySelector('.chart-window[data-window="10000"]').style.opacity="1";
+document.querySelectorAll('.chart-window:not([data-window="10000"])').forEach(b=>b.style.opacity=".65");
 function updateKalshiComparison(receivedAt=new Date().toISOString()) {
   const yes=[...liveBook.yes.keys()].map(Number),no=[...liveBook.no.keys()].map(Number);
   const bid=yes.length?Math.max(...yes):null,noBid=no.length?Math.max(...no):null;
   const midpoint=bid!=null&&noBid!=null?(bid+1-noBid)/2:null;
+  if(midpoint!=null) addChartPoint("kalshiMidpoint",midpoint,receivedAt);
   $("graph-yes-bid").textContent=cents(bid);
   $("graph-no-bid").textContent=cents(noBid);
   $("kalshi-midpoint").textContent=cents(midpoint);

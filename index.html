@@ -152,7 +152,7 @@ function downloadRecording() {
     $("recorder-status").textContent = "No events recorded";
     return;
   }
-  const columns = ["local_receive_time","local_receive_epoch_ms","local_monotonic_ms","market_ticker","event_type","sequence","exchange_clock","exchange_timestamp","side","price_dollars","delta_contracts","resulting_level_size","snapshot_level_size","source","reference_price_usd","yes_bid_dollars","no_bid_dollars","yes_midpoint_dollars"];
+  const columns = ["local_receive_time","local_receive_epoch_ms","local_monotonic_ms","market_ticker","event_type","source","raw_message","sequence","exchange_clock","exchange_timestamp","side","price_dollars","delta_contracts","resulting_level_size","snapshot_level_size","reference_price_usd","yes_bid_dollars","no_bid_dollars","yes_midpoint_dollars"];
   const lines = [columns.join(",")];
   for (const event of recordedEvents) lines.push(columns.map(key => csvCell(event[key])).join(","));
   const blob = new Blob([lines.join("\r\n")], {type:"text/csv;charset=utf-8"});
@@ -425,6 +425,7 @@ function startBrtiFeed(){
 function startReferenceFeeds() {
   if(referenceFeedStop)return;
   referenceFeedStop=connectReferenceFeeds({
+    onRawMessage(message){recordEvent({event_type:"reference_ws_message",source:message.source,raw_message:message.rawMessage});},
     onStatus(source,status){const el=$(source.toLowerCase()+"-status");if(el)el.textContent=status;},
     onPrice(tick){
       const el=$(tick.source.toLowerCase()+"-price");
@@ -530,6 +531,7 @@ function connectKalshiLive(ticker) {
 
   socket.addEventListener("message", event => {
     if (socket !== liveSocket) return;
+    recordEvent({event_type:"kalshi_ws_message",source:"Kalshi WebSocket",raw_message:event.data});
     let packet;
     try { packet = JSON.parse(event.data); } catch { return; }
     if (packet.type === "error" || packet.error) {

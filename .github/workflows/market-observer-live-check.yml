@@ -1,128 +1,16 @@
-name: Market Observer live Kalshi stream check
+name: Market Observer live Kalshi stream check (parked)
 
+# Parked to prevent automatic Cloudflare Worker/WebSocket requests.
+# No scheduled or push triggers. Manual runs do not make network requests.
 on:
-  push:
-    paths:
-      - ".github/workflows/market-observer-live-check.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  kalshi-websocket:
+  parked:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
     steps:
-      - name: Measure a quiet 60-second Kalshi order book stream
-        env:
-          WORKER: https://kalshi-analyzer.anthonysmiller1974.workers.dev
-        run: |
-          node --input-type=module <<'NODE'
-          const base = process.env.WORKER;
-          const marketResponse = await fetch(base + "/markets?series_ticker=KXBTC15M&status=open&limit=20", { cache: "no-store" });
-          if (!marketResponse.ok) throw new Error("Market lookup HTTP " + marketResponse.status);
-          const data = await marketResponse.json();
-          const now = Date.now();
-          const market = (data.markets || [])
-            .filter(m => m.ticker && m.close_time && Date.parse(m.close_time) > now)
-            .sort((a,b) => Date.parse(a.close_time) - Date.parse(b.close_time))
-            .find(m => !m.open_time || Date.parse(m.open_time) <= now);
-          if (!market) throw new Error("No current open KXBTC15M market returned");
-          console.log("Selected market:", market.ticker, "closes:", market.close_time);
-
-          const url = base.replace(/^https:/, "wss:") + "/ws/kalshi?ticker=" + encodeURIComponent(market.ticker);
-          const ws = new WebSocket(url);
-          const observationSeconds = 60;
-          const startedAt = Date.now();
-          let subscribed = false;
-          let snapshot = false;
-          let deltas = 0;
-          let firstDeltaAt = null;
-          let lastDeltaAt = null;
-          let lastSeq = null;
-          let sequenceGaps = 0;
-          let socketError = false;
-          let finished = false;
-
-          const finish = (reason) => {
-            if (finished) return;
-            finished = true;
-            clearTimeout(timer);
-            console.log("STREAM RESULT:", JSON.stringify({
-              ok: reason === "completed_60_seconds",
-              reason,
-              ticker: market.ticker,
-              subscribed,
-              snapshot,
-              deltas,
-              sequenceGaps,
-              firstDeltaAt,
-              lastDeltaAt,
-              socketError,
-              observedSeconds: Number(((Date.now() - startedAt) / 1000).toFixed(2)),
-              readyState: ws.readyState
-            }));
-            try { ws.close(); } catch {}
-            if (reason !== "completed_60_seconds") process.exitCode = 1;
-          };
-
-          const timer = setTimeout(() => {
-            if (ws.readyState === WebSocket.OPEN && subscribed && snapshot && deltas > 0 && !socketError) {
-              finish("completed_60_seconds");
-            } else {
-              finish("60_second_window_finished_but_connection_or_data_requirements_failed");
-            }
-          }, observationSeconds * 1000);
-
-          ws.addEventListener("open", () => {
-            console.log("Worker WebSocket handshake succeeded");
-            ws.send(JSON.stringify({
-              id: 1,
-              cmd: "subscribe",
-              params: { channels: ["orderbook_delta"], market_tickers: [market.ticker] }
-            }));
-          });
-
-          ws.addEventListener("message", event => {
-            let packet;
-            try { packet = JSON.parse(event.data); }
-            catch { return; }
-            if (packet.type === "error" || packet.error) {
-              console.log("Kalshi protocol error:", JSON.stringify(packet.msg || packet.error || packet).slice(0, 500));
-              finish("kalshi_protocol_error");
-              return;
-            }
-            if (packet.type === "subscribed") subscribed = true;
-            if (packet.type === "orderbook_snapshot") {
-              snapshot = true;
-              const msg = packet.msg || {};
-              console.log("Snapshot received:", JSON.stringify({
-                yesLevels: (msg.yes_dollars_fp || msg.yes_dollars || []).length,
-                noLevels: (msg.no_dollars_fp || msg.no_dollars || []).length,
-                exchangeClock: msg.clock
-              }));
-            }
-            if (packet.type === "orderbook_delta") {
-              const receivedAt = new Date().toISOString();
-              deltas++;
-              if (firstDeltaAt === null) firstDeltaAt = receivedAt;
-              lastDeltaAt = receivedAt;
-              if (Number.isInteger(packet.seq)) {
-                if (lastSeq !== null && packet.seq !== lastSeq + 1) sequenceGaps++;
-                lastSeq = packet.seq;
-              }
-              if (deltas % 5000 === 0) console.log("Delta count:", deltas, "latest sequence:", lastSeq);
-            }
-          });
-
-          ws.addEventListener("error", () => {
-            socketError = true;
-            console.log("WebSocket error event observed; waiting for close details");
-          });
-
-          ws.addEventListener("close", event => {
-            console.log("WebSocket close event:", JSON.stringify({ code: event.code, reason: event.reason, wasClean: event.wasClean }));
-            if (!finished) finish("connection_closed_before_60_seconds");
-          });
-          NODE
+      - name: Confirm test is parked
+        run: echo "WebSocket test parked; no Cloudflare or Kalshi requests."
